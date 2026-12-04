@@ -86,6 +86,7 @@
         },
         sizeSystem: `uk`,
         sizes: { top: `auto`, bottom: `auto`, shoes: `auto` },
+        mannequin: { bodyType: `female`, skinTone: 2, hair: `bob` },
         fitMapEnabled: false,
         wireframeEnabled: false,
         webcamFilters: {
@@ -497,6 +498,7 @@
 
             threeCtx = { container: container, renderer: renderer, scene: scene, camera: camera, grid: grid, rootGroup: rootGroup };
             rebuild3DMannequin();
+            loadRealMannequin();
 
           } catch (e) {
             threeCtx = null;
@@ -529,7 +531,53 @@
         start3DLoop();
       }
 
+      let realMannequin = null;
+      let mannequinDirty = false;
+
+      // Rebuilds are coalesced to at most one per animation frame (see start3DLoop).
       function rebuild3DMannequin() {
+        mannequinDirty = true;
+      }
+
+      function loadRealMannequin() {
+        if (!window.beYouMannequin || !window.GLTFLoader || !threeCtx) return;
+        const status = document.getElementById(`mannequin-loading`);
+        if (status) status.hidden = false;
+        window.beYouMannequin.load(THREE, window.GLTFLoader, `/assets/mannequin.glb`, `/assets/mannequin.json`, function (fraction) {
+          if (status) status.textContent = `Loading mannequin… ${Math.round(fraction * 100)}%`;
+        }).then(function (mannequin) {
+          realMannequin = mannequin;
+          threeCtx.scene.add(mannequin.group);
+          rebuild3DMannequin();
+          if (status) status.hidden = true;
+        }).catch(function (error) {
+          console.error(`The realistic mannequin could not load; showing the simple one.`, error);
+          if (status) {
+            status.textContent = `Showing the simple mannequin: the realistic one could not load.`;
+            setTimeout(function () { status.hidden = true; }, 5000);
+          }
+        });
+      }
+
+      function mannequinParams() {
+        const upload = function (cat) { return sessionUploads[cat] ? sessionUploads[cat].texture : null; };
+        return {
+          body: appState.body,
+          bust: sizing.bodyMeasures(appState.body).chest,
+          bodyType: appState.mannequin.bodyType,
+          skinTone: appState.mannequin.skinTone,
+          hair: appState.mannequin.hair,
+          outfit: appState.outfit,
+          fit: { top: zoneIndex(currentFit(`top`)), bottom: zoneIndex(currentFit(`bottom`)) },
+          textures: { top: upload(`top`), bottom: upload(`bottom`), shoes: upload(`shoes`) },
+          fitMap: appState.fitMapEnabled,
+          wireframe: appState.wireframeEnabled,
+          colorForZone: function (zone, fallback) { return appState.fitMapEnabled ? tierColor(zone, fallback) : fallback; },
+          loft: function (rings) { return buildLoftedGeometry(smoothRings(rings), 28); }
+        };
+      }
+
+      function buildMannequinNow() {
         if (!threeCtx) return;
         const root = threeCtx.rootGroup;
         while (root.children.length > 0) {
@@ -537,6 +585,18 @@
           if (child.geometry) child.geometry.dispose();
           if (child.material) child.material.dispose();
           root.remove(child);
+        }
+
+        if (realMannequin) {
+          try {
+            realMannequin.update(mannequinParams());
+            return;
+          } catch (error) {
+            console.error(`The realistic mannequin failed to update; showing the simple one.`, error);
+            threeCtx.scene.remove(realMannequin.group);
+            realMannequin.dispose();
+            realMannequin = null;
+          }
         }
 
         const b = appState.body;
@@ -824,6 +884,10 @@
           if (telemetry) telemetry.textContent = `Azimuth ${deg}° · Zoom ${zoomX}×`;
 
           if (threeCtx) {
+            if (mannequinDirty) {
+              mannequinDirty = false;
+              buildMannequinNow();
+            }
             const lookY = 0.84 * (appState.body.height / 174);
             const sinP = Math.sin(camCtrl.polar);
             threeCtx.camera.position.set(
@@ -2116,6 +2180,54 @@
         refreshFitMapPanel();
       };
 
+      const MANNEQUIN_OPTIONS = {
+        bodyType: [`female`, `neutral`, `male`],
+        hair: [`bob`, `short`, `ponytail`, `none`]
+      };
+      const SKIN_TONE_COUNT = 8;
+
+      function refreshMannequinControls() {
+        const m = appState.mannequin;
+        document.querySelectorAll(`[data-body-type]`).forEach(function (btn) {
+          const on = btn.dataset.bodyType === m.bodyType;
+          btn.classList.toggle(`active`, on);
+          btn.setAttribute(`aria-pressed`, String(on));
+        });
+        document.querySelectorAll(`[data-hair]`).forEach(function (btn) {
+          const on = btn.dataset.hair === m.hair;
+          btn.classList.toggle(`active`, on);
+          btn.setAttribute(`aria-pressed`, String(on));
+        });
+        const row = document.getElementById(`skin-tone-row`);
+        if (row) {
+          const tones = window.beYouMannequin ? window.beYouMannequin.SKIN_TONES : [];
+          row.innerHTML = tones.map(function (hex, i) {
+            const on = i === m.skinTone;
+            const label = `Skin tone ${i + 1} of ${tones.length}${i === 0 ? `, lightest` : i === tones.length - 1 ? `, deepest` : ``}`;
+            return `<button type="button" class="skin-tone-swatch${on ? ` active` : ``}" style="background-color: ${hex};" aria-pressed="${on}" aria-label="${label}" title="${label}" onclick="setSkinTone(${i})"></button>`;
+          }).join(``);
+        }
+      }
+
+      function setMannequinOption(key, value) {
+        appState.mannequin[key] = value;
+        refreshMannequinControls();
+        rebuild3DMannequin();
+        schedulePersist();
+      }
+
+      window.setBodyType = function setBodyType(type) {
+        if (MANNEQUIN_OPTIONS.bodyType.includes(type)) setMannequinOption(`bodyType`, type);
+      };
+
+      window.setHairStyle = function setHairStyle(style) {
+        if (MANNEQUIN_OPTIONS.hair.includes(style)) setMannequinOption(`hair`, style);
+      };
+
+      window.setSkinTone = function setSkinTone(index) {
+        if (Number.isInteger(index) && index >= 0 && index < SKIN_TONE_COUNT) setMannequinOption(`skinTone`, index);
+      };
+
       window.setGarmentSize = function setGarmentSize(size) {
         const cat = appState.activeCategory;
         if (cat === `shoes` || (size !== `auto` && !sizing.SIZES.includes(size))) return;
@@ -2987,6 +3099,12 @@
             if (saved.body) appState.body = Object.assign({}, BODY_DEFAULTS, saved.body);
             if (saved.outfit) appState.outfit = Object.assign({}, appState.outfit, saved.outfit);
             if (Object.prototype.hasOwnProperty.call(SIZE_SYSTEMS, saved.sizeSystem)) appState.sizeSystem = saved.sizeSystem;
+            if (saved.mannequin) {
+              const m = saved.mannequin;
+              if (MANNEQUIN_OPTIONS.bodyType.includes(m.bodyType)) appState.mannequin.bodyType = m.bodyType;
+              if (MANNEQUIN_OPTIONS.hair.includes(m.hair)) appState.mannequin.hair = m.hair;
+              if (Number.isInteger(m.skinTone) && m.skinTone >= 0 && m.skinTone < SKIN_TONE_COUNT) appState.mannequin.skinTone = m.skinTone;
+            }
             if (saved.sizes) {
               Object.keys(appState.sizes).forEach(function (cat) {
                 const size = saved.sizes[cat];
@@ -3061,6 +3179,7 @@
         });
 
         applyTheme();
+        refreshMannequinControls();
         init3DViewport();
         refreshAllViews();
         refreshWebcamUi();

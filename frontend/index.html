@@ -12,7 +12,21 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <script src="https://unpkg.com/lucide@1.43.0/dist/umd/lucide.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <!-- Module scripts run in document order with the deferred app scripts below, so app.js sees THREE. -->
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    window.THREE = THREE;
+    window.GLTFLoader = GLTFLoader;
+  </script>
   <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.1.0/model-viewer.min.js"></script>
 
   <link rel="stylesheet" href="/styles.css">
@@ -118,6 +132,8 @@
               </div>
             </div>
 
+            <div class="mannequin-loading" id="mannequin-loading" role="status" aria-live="polite" hidden>Loading mannequin…</div>
+
             <div class="viewport-hud-bottom">
               <div class="camera-angle-bar" role="group" aria-label="Quick camera angles">
                 <button type="button" class="btn-chip active" id="cam-btn-front" onclick="setCameraPreset('front')">Front</button>
@@ -187,6 +203,32 @@
               <button type="button" class="btn-chip" onclick="applyBodyPreset('balanced')">Balanced</button>
               <button type="button" class="btn-chip" onclick="applyBodyPreset('athletic')">Athletic</button>
               <button type="button" class="btn-chip" onclick="applyBodyPreset('tall')">Tall &amp; Broad</button>
+            </div>
+
+            <div class="mannequin-options">
+              <div class="option-row">
+                <span class="option-label" id="body-type-label">Body</span>
+                <div class="preset-row" id="body-type-row" role="group" aria-labelledby="body-type-label">
+                  <button type="button" class="btn-chip" data-body-type="female" aria-pressed="true" onclick="setBodyType('female')">Female</button>
+                  <button type="button" class="btn-chip" data-body-type="neutral" aria-pressed="false" onclick="setBodyType('neutral')">Neutral</button>
+                  <button type="button" class="btn-chip" data-body-type="male" aria-pressed="false" onclick="setBodyType('male')">Male</button>
+                </div>
+              </div>
+              <div class="option-row">
+                <span class="option-label" id="skin-tone-label">Skin tone</span>
+                <div class="skin-tone-row" id="skin-tone-row" role="group" aria-labelledby="skin-tone-label">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+              <div class="option-row">
+                <span class="option-label" id="hair-label">Hair</span>
+                <div class="preset-row" id="hair-row" role="group" aria-labelledby="hair-label">
+                  <button type="button" class="btn-chip" data-hair="bob" aria-pressed="true" onclick="setHairStyle('bob')">Bob</button>
+                  <button type="button" class="btn-chip" data-hair="short" aria-pressed="false" onclick="setHairStyle('short')">Short</button>
+                  <button type="button" class="btn-chip" data-hair="ponytail" aria-pressed="false" onclick="setHairStyle('ponytail')">Ponytail</button>
+                  <button type="button" class="btn-chip" data-hair="none" aria-pressed="false" onclick="setHairStyle('none')">None</button>
+                </div>
+              </div>
             </div>
 
             <div class="sliders-grid">
@@ -792,6 +834,7 @@
 
   <script src="/api.js" defer></script>
   <script src="/sizing.js" defer></script>
+  <script src="/mannequin.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
