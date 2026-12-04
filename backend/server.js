@@ -4,14 +4,24 @@ const path = require('node:path');
 const express = require('express');
 const { createDatabase } = require('./database');
 const { validateAppState, validateSuggestion } = require('./validation');
+const { createTripoClient, validateViews } = require('./tripo');
 
 const FRONTEND_DIR = path.join(__dirname, '..', 'frontend');
 const DEFAULT_DATABASE_PATH = path.join(__dirname, '..', 'data', 'beyou.sqlite');
 
 function createApp(options = {}) {
   const database = options.database || createDatabase(options.databasePath || DEFAULT_DATABASE_PATH);
+  const tripoApiKey = options.tripoApiKey || process.env.TRIPO_API_KEY;
+  let tripoClient = null;
+  if (Object.prototype.hasOwnProperty.call(options, 'tripoClient')) {
+    tripoClient = options.tripoClient;
+  } else if (tripoApiKey) {
+    tripoClient = createTripoClient({ apiKey: tripoApiKey, fetchImpl: options.fetchImpl });
+  }
+  const tripoTasks = new Map();
   const app = express();
   app.disable('x-powered-by');
+  app.use('/api/garments/3d-generation', express.json({ limit: '22mb' }));
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (request, response) => {
@@ -64,6 +74,72 @@ function createApp(options = {}) {
     });
   });
 
+  app.post('/api/garments/3d-generation', async (request, response) => {
+    if (!tripoClient) {
+      return response.status(503).json({
+        error: 'AI garment generation is not configured. Set TRIPO_API_KEY on the backend and restart BeYou.'
+      });
+    }
+
+    const validation = validateViews(request.body && request.body.views);
+    if (validation.error) return response.status(400).json({ error: validation.error });
+
+    try {
+      const taskId = await tripoClient.createModelTask(validation.images);
+      if (tripoTasks.size >= 100) {
+        const oldestTaskId = tripoTasks.keys().next().value;
+        if (oldestTaskId) tripoTasks.delete(oldestTaskId);
+      }
+      tripoTasks.set(taskId, Date.now());
+      return response.status(202).json({ taskId });
+    } catch (error) {
+      console.error('Unable to create a Tripo3D garment task:', error);
+      return response.status(502).json({
+        error: error instanceof Error ? error.message : 'Tripo3D could not start the generation task.'
+      });
+    }
+  });
+
+  app.get('/api/garments/3d-generation/:taskId', async (request, response) => {
+    if (!tripoClient) {
+      return response.status(503).json({
+        error: 'AI garment generation is not configured. Set TRIPO_API_KEY on the backend and restart BeYou.'
+      });
+    }
+
+    const taskId = request.params.taskId;
+    if (!/^[A-Za-z0-9-]{1,128}$/.test(taskId) || !tripoTasks.has(taskId)) {
+      return response.status(404).json({ error: 'This generation task was not found in this BeYou session.' });
+    }
+
+    try {
+      const task = await tripoClient.getTask(taskId);
+      const result = {
+        taskId,
+        status: task.status,
+        progress: Number.isFinite(task.progress) ? task.progress : 0
+      };
+      if (task.status === 'success') {
+        const modelUrl = task.output && task.output.model_url;
+        if (typeof modelUrl !== 'string' || !isTripoAssetUrl(modelUrl)) {
+          return response.status(502).json({ error: 'Tripo3D completed without a supported 3D model file.' });
+        }
+        result.modelUrl = modelUrl;
+        result.previewUrl = task.output.rendered_image_url;
+        result.costAmount = task.cost_amount;
+        result.filesExpireAt = task.files_expire_at;
+      } else if (['failed', 'cancelled', 'banned', 'expired'].includes(task.status)) {
+        result.error = task.error_message || 'Tripo3D could not generate a 3D model from these images.';
+      }
+      return response.json(result);
+    } catch (error) {
+      console.error('Unable to check a Tripo3D garment task:', error);
+      return response.status(502).json({
+        error: error instanceof Error ? error.message : 'Tripo3D task status is unavailable.'
+      });
+    }
+  });
+
   app.use('/api', (request, response) => {
     response.status(404).json({ error: 'API route not found.' });
   });
@@ -110,3 +186,13 @@ if (require.main === module) {
 }
 
 module.exports = { createApp };
+
+function isTripoAssetUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' &&
+      (url.hostname === 'tripo3d.ai' || url.hostname.endsWith('.tripo3d.ai'));
+  } catch {
+    return false;
+  }
+}

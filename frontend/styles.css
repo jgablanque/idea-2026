@@ -922,6 +922,119 @@
       gap: var(--space-md);
     }
 
+    .garment-photo-alignment {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-md);
+      width: 100%;
+      padding-top: var(--space-md);
+      border-top: 1px solid var(--outline);
+    }
+
+    .garment-photo-alignment[hidden] {
+      display: none;
+    }
+
+    .garment-photo-alignment .slider-label-row label,
+    .garment-photo-alignment output {
+      font-size: var(--label-size);
+    }
+
+    .ai-garment-panel {
+      display: grid;
+      gap: var(--space-md);
+      padding: var(--space-md);
+      margin-bottom: var(--space-md);
+      border: 1px solid var(--outline);
+      border-radius: var(--rounded-md);
+      background: var(--background);
+    }
+
+    .garment-view-inputs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-sm);
+    }
+
+    .garment-view-inputs label,
+    .local-garment-model label {
+      display: grid;
+      gap: var(--space-xs);
+      color: var(--on-surface);
+      font-size: var(--label-size);
+      font-weight: 600;
+    }
+
+    .garment-view-inputs input,
+    .local-garment-model input {
+      width: 100%;
+      min-width: 0;
+      color: var(--on-surface-variant);
+      font-size: var(--label-size);
+    }
+
+    .provider-consent {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--space-sm);
+      color: var(--on-surface-variant);
+      font-size: var(--label-size);
+      line-height: 1.5;
+    }
+
+    .provider-consent input {
+      flex: 0 0 auto;
+      margin-top: 2px;
+      accent-color: var(--primary);
+    }
+
+    .ai-garment-actions {
+      display: grid;
+      justify-items: start;
+      gap: var(--space-xs);
+    }
+
+    .ai-garment-actions button:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+
+    #tripo-generation-status,
+    .local-garment-model .tile-subtitle {
+      margin: 0;
+      color: var(--on-surface-variant);
+      font-size: var(--label-size);
+    }
+
+    .local-garment-model {
+      display: grid;
+      gap: var(--space-sm);
+      padding-top: var(--space-md);
+      border-top: 1px solid var(--outline);
+    }
+
+    .garment-3d-viewer {
+      width: 100%;
+      height: 320px;
+      overflow: hidden;
+      border-radius: var(--rounded-md);
+      background: var(--surface-container);
+    }
+
+    .garment-3d-viewer[hidden] {
+      display: none;
+    }
+
+    .generated-garment-download {
+      color: var(--primary);
+      font-size: var(--label-size);
+      font-weight: 600;
+    }
+
+    .generated-garment-download[hidden] {
+      display: none;
+    }
+
     .upload-thumb {
       width: 56px;
       height: 56px;
@@ -1881,6 +1994,9 @@
         border-radius: var(--rounded-lg);
       }
       .ar-bottom-hud { bottom: var(--space-sm); left: var(--space-sm); right: var(--space-sm); gap: var(--space-xs); }
+      body.mobile-suggestion-visible #panel-ar .ar-bottom-hud {
+        bottom: calc(var(--space-sm) + 56px + env(safe-area-inset-bottom));
+      }
       .ar-guidance-pill { max-width: 100%; padding: 6px 10px; font-size: 0.75rem; }
       .ar-camera-controls { display: flex; align-items: center; justify-content: center; gap: var(--space-sm); }
       .ar-camera-controls .btn-secondary { min-height: 44px; }
@@ -1928,6 +2044,7 @@
         background: var(--background);
       }
       .mobile-pose-settings-header h2 { margin: 0; font-size: var(--subhead-size); }
+      .mobile-pose-settings-note { margin: var(--space-xs) 0 0; color: var(--on-surface-variant); font-size: 0.75rem; }
       .mobile-pose-settings-header .btn-secondary { min-height: 38px; }
       .pose-settings-titlebar { display: none; }
       .fab-suggestion {

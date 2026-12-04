@@ -109,10 +109,16 @@
         bottom: null,
         shoes: null
       };
+      let isGeneratingTripoModel = false;
+      let localGarmentModelUrls = [];
 
       function clearSessionUpload(cat) {
         const upload = sessionUploads[cat];
-        if (upload && upload.texture) upload.texture.dispose();
+        if (upload) {
+          [upload.texture, upload.leftLegTexture, upload.rightLegTexture].forEach(function (texture) {
+            if (texture) texture.dispose();
+          });
+        }
         sessionUploads[cat] = null;
       }
 
@@ -372,6 +378,75 @@
         return geom;
       }
 
+      function createGarmentTexture(image, baseColor, sourceSegment, alignment) {
+        const canvas = document.createElement(`canvas`);
+        const canvasSize = 1024;
+        const frontPanelWidth = canvasSize / 2;
+        canvas.width = canvasSize;
+        canvas.height = canvasSize;
+        const ctx = canvas.getContext(`2d`);
+        if (!ctx) throw new Error(`Could not create a garment texture canvas.`);
+
+        ctx.fillStyle = baseColor;
+        ctx.fillRect(0, 0, canvasSize, canvasSize);
+
+        let sourceX = 0;
+        let sourceWidth = image.width;
+        if (sourceSegment === `left`) {
+          sourceWidth = Math.max(1, Math.floor(image.width / 2));
+        } else if (sourceSegment === `right`) {
+          sourceX = Math.floor(image.width / 2);
+          sourceWidth = Math.max(1, image.width - sourceX);
+        }
+
+        const fitScale = Math.min(frontPanelWidth / sourceWidth, canvasSize / image.height);
+        const scale = fitScale * (alignment ? alignment.scale : 1);
+        const drawWidth = sourceWidth * scale;
+        const drawHeight = image.height * scale;
+        const centerX = frontPanelWidth * (0.5 + (alignment ? alignment.offsetX : 0));
+        const centerY = canvasSize * (0.5 + (alignment ? alignment.offsetY : 0));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, frontPanelWidth, canvasSize);
+        ctx.clip();
+        ctx.drawImage(
+          image,
+          sourceX,
+          0,
+          sourceWidth,
+          image.height,
+          centerX - drawWidth / 2,
+          centerY - drawHeight / 2,
+          drawWidth,
+          drawHeight
+        );
+        ctx.restore();
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+        return texture;
+      }
+
+      function createUploadTextureSet(upload, category) {
+        const textures = { texture: null, leftLegTexture: null, rightLegTexture: null };
+        if (typeof THREE === `undefined`) return textures;
+
+        try {
+          textures.texture = createGarmentTexture(upload.image, upload.baseColor, null, upload);
+          if (category === `bottom`) {
+            textures.leftLegTexture = createGarmentTexture(upload.image, upload.baseColor, `left`, upload);
+            textures.rightLegTexture = createGarmentTexture(upload.image, upload.baseColor, `right`, upload);
+          }
+          return textures;
+        } catch (error) {
+          [textures.texture, textures.leftLegTexture, textures.rightLegTexture].forEach(function (texture) {
+            if (texture) texture.dispose();
+          });
+          throw error;
+        }
+      }
+
       function smoothRings(rings, stepsPerSpan) {
         const steps = stepsPerSpan || 5;
         const smoothValue = function (p0, p1, p2, p3, t) {
@@ -548,8 +623,7 @@
           metalness: 0.05,
           wireframe: useWire,
           side: THREE.DoubleSide,
-          transparent: hasTopTex,
-          alphaTest: hasTopTex ? 0.02 : 0
+          transparent: false
         };
         if (hasTopTex) {
           torsoMatOpts.map = sessionUploads.top.texture;
@@ -617,8 +691,7 @@
           metalness: 0.04,
           wireframe: useWire,
           side: THREE.DoubleSide,
-          transparent: hasBotTex,
-          alphaTest: hasBotTex ? 0.02 : 0
+          transparent: false
         };
         if (hasBotTex) {
           botMatOpts.map = sessionUploads.bottom.texture;
@@ -666,7 +739,16 @@
               { y: kneeY,  rx: kneeRx,  rz: kneeRx * 0.92,  color: colInseam },
               { y: hipY - 0.04, rx: thighRx, rz: thighRx * 0.92, color: colHip }
             ];
-            const legMesh = new THREE.Mesh(buildLoftedGeometry(smoothRings(legRings), 20), new THREE.MeshStandardMaterial(botMatOpts));
+            let legTexture = null;
+            if (hasBotTex) {
+              legTexture = side < 0
+                ? sessionUploads.bottom.leftLegTexture
+                : sessionUploads.bottom.rightLegTexture;
+            }
+            const legMaterialOptions = legTexture
+              ? Object.assign({}, botMatOpts, { map: legTexture, color: new THREE.Color(0xffffff), vertexColors: false })
+              : botMatOpts;
+            const legMesh = new THREE.Mesh(buildLoftedGeometry(smoothRings(legRings), 20), new THREE.MeshStandardMaterial(legMaterialOptions));
             legMesh.position.x = side * (hipRx * 0.53);
             root.add(legMesh);
           });
@@ -680,8 +762,7 @@
             map: hasShoeTex ? sessionUploads.shoes.texture : null,
             roughness: 0.42,
             wireframe: useWire,
-            transparent: hasShoeTex,
-            alphaTest: hasShoeTex ? 0.02 : 0
+            transparent: false
           });
           const shoeHeight = appState.outfit.shoes.styleType === `boot` ? 0.14 : 0.065;
           const shoeBody = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), shoeMat);
@@ -1219,16 +1300,14 @@
           Math.min(99, Math.round(100 - tiltErr * 2.6 - distErr * 18 - stanceErr * 1.8))
         );
 
-        let instruction = `Good framing - ready to capture`;
+        let instruction = `Guide ready - position yourself in frame`;
         if (score < 80) {
           if (tiltErr > preset.tiltTolerance) {
-            instruction = ar.tiltAngle > preset.targetTilt
-              ? `Tilt down to ${preset.targetTilt}°`
-              : `Tilt up to ${preset.targetTilt}°`;
+            instruction = `Set guide tilt to ${preset.targetTilt}°`;
           } else if (distErr > 0.35) {
-            instruction = ar.distance < preset.targetDistance ? `Move back to ${preset.targetDistance} m` : `Move closer to ${preset.targetDistance} m`;
+            instruction = `Set target distance to ${preset.targetDistance} m`;
           } else {
-            instruction = `Centre your shoulders`;
+            instruction = `Adjust the guide offset`;
           }
         }
         return { score: score, locked: score >= 80, preset: preset, instruction: instruction };
@@ -1402,9 +1481,9 @@
         const pitchBadge = document.getElementById(`ar-pitch-badge`);
         const matchBadge = document.getElementById(`ar-match-badge`);
         const guideText = document.getElementById(`ar-guidance-text`);
-        if (pitchBadge) pitchBadge.textContent = `Tilt: ${ar.tiltAngle}°`;
+        if (pitchBadge) pitchBadge.textContent = `Guide: ${ar.tiltAngle}°`;
         if (matchBadge) {
-          matchBadge.textContent = `Match ${evalRes.score}%`;
+          matchBadge.textContent = `Setup ${evalRes.score}%`;
           matchBadge.className = `ar-badge ${evalRes.locked ? `locked` : `adjusting`}`;
         }
         if (guideText) guideText.textContent = evalRes.instruction;
@@ -1492,7 +1571,7 @@
         const cap3d = document.getElementById(`compare-3d-caption`);
         const adviceEl = document.getElementById(`ar-post-advice`);
 
-        if (postScore) postScore.textContent = `Match: ${evalRes.score}%`;
+        if (postScore) postScore.textContent = `Setup: ${evalRes.score}%`;
         if (capAr) capAr.textContent = `Tilt ${appState.arState.tiltAngle}° · ${appState.arState.distance} m`;
         if (cap3d) cap3d.textContent = `Height ${appState.body.height} cm`;
         if (adviceEl) adviceEl.textContent = evalRes.preset.advice;
@@ -1618,17 +1697,32 @@
         const cat = appState.activeCategory;
         const activeItem = appState.outfit[cat];
         const catTitle = cat === `top` ? `Top` : cat === `bottom` ? `Bottom` : `Shoes`;
+        const upload = sessionUploads[cat];
         setText(`upload-slot-heading`, `Upload a photo for ${catTitle}`);
 
         const thumbBox = document.getElementById(`upload-thumb-box`);
         if (thumbBox) {
-          if (sessionUploads[cat] && sessionUploads[cat].dataUrl) {
-            thumbBox.innerHTML = `<img src="${sessionUploads[cat].dataUrl}" alt="Uploaded ${catTitle} garment preview">`;
-            setText(`upload-status-text`, `Texture preview on mannequin · Sampled swatch ${activeItem.hex}`);
+          if (upload && upload.dataUrl) {
+            thumbBox.innerHTML = `<img src="${upload.dataUrl}" alt="Uploaded ${catTitle} garment preview">`;
+            setText(`upload-status-text`, `Adjust photo size and position below. This is a visual preview, not a fit measurement.`);
           } else {
             thumbBox.innerHTML = `<span class="slot-swatch" style="background-color: ${activeItem.hex}; width: 28px; height: 28px;"></span>`;
-            setText(`upload-status-text`, `Visual texture preview only. Use a front-facing photo; backgrounds and garment fit are not automatically adjusted.`);
+            setText(`upload-status-text`, `Use a front-view transparent PNG for the cleanest preview. The photo does not measure fit.`);
           }
+        }
+
+        const alignmentControls = document.getElementById(`garment-photo-alignment`);
+        if (alignmentControls) alignmentControls.hidden = !upload;
+        if (upload) {
+          [
+            [`scale`, `garment-photo-scale`],
+            [`offsetX`, `garment-photo-horizontal`],
+            [`offsetY`, `garment-photo-vertical`]
+          ].forEach(function (control) {
+            const input = document.getElementById(control[1]);
+            if (input) input.value = upload[control[0]];
+            window.updateGarmentPhotoAlignmentLabel(control[0], upload[control[0]]);
+          });
         }
 
         const cutSel = document.getElementById(`garment-cut-select`);
@@ -1832,10 +1926,18 @@
         const toggle = document.getElementById(`mobile-pose-settings-toggle`);
         if (!panel || !toggle) return;
         const isMobile = window.matchMedia(`(max-width: 640px)`).matches;
-        document.body.classList.remove(`mobile-pose-settings-open`);
-        panel.setAttribute(`aria-hidden`, String(isMobile));
-        panel.setAttribute(`aria-modal`, String(isMobile));
-        toggle.setAttribute(`aria-expanded`, `false`);
+        const wasOpen = document.body.classList.contains(`mobile-pose-settings-open`);
+        const isOpen = isMobile && wasOpen;
+        document.body.classList.toggle(`mobile-pose-settings-open`, isOpen);
+        panel.setAttribute(`role`, isOpen ? `dialog` : `region`);
+        panel.setAttribute(`aria-labelledby`, isOpen ? `pose-settings-title` : `pose-guide-title`);
+        panel.setAttribute(`aria-hidden`, String(isMobile && !isOpen));
+        panel.setAttribute(`aria-modal`, String(isOpen));
+        toggle.setAttribute(`aria-expanded`, String(isOpen));
+        if (wasOpen && !isMobile) {
+          const firstControl = panel.querySelector(`button:not(:disabled), input:not(:disabled), select:not(:disabled)`);
+          if (firstControl) firstControl.focus();
+        }
       }
 
       function setMobilePoseSettingsOpen(open, restoreFocus) {
@@ -1843,12 +1945,16 @@
         const toggle = document.getElementById(`mobile-pose-settings-toggle`);
         if (!panel || !toggle) return;
         if (!window.matchMedia(`(max-width: 640px)`).matches) {
+          panel.setAttribute(`role`, `region`);
+          panel.setAttribute(`aria-labelledby`, `pose-guide-title`);
           panel.setAttribute(`aria-hidden`, `false`);
           panel.setAttribute(`aria-modal`, `false`);
           return;
         }
 
         document.body.classList.toggle(`mobile-pose-settings-open`, open);
+        panel.setAttribute(`role`, open ? `dialog` : `region`);
+        panel.setAttribute(`aria-labelledby`, open ? `pose-settings-title` : `pose-guide-title`);
         panel.setAttribute(`aria-hidden`, String(!open));
         panel.setAttribute(`aria-modal`, String(open));
         toggle.setAttribute(`aria-expanded`, String(open));
@@ -2009,6 +2115,297 @@
         if (input) input.click();
       };
 
+      const tripoViewInputIds = {
+        front: `ai-garment-front`,
+        left: `ai-garment-left`,
+        back: `ai-garment-back`,
+        right: `ai-garment-right`
+      };
+
+      window.updateTripoGenerateAvailability = function updateTripoGenerateAvailability(preserveStatus) {
+        const button = document.getElementById(`generate-3d-garment-btn`);
+        if (!button) return;
+        const selectedViews = Object.entries(tripoViewInputIds).map(function (entry) {
+          const input = document.getElementById(entry[1]);
+          return { view: entry[0], file: input && input.files && input.files[0] };
+        }).filter(function (entry) { return entry.file; });
+        const frontSelected = selectedViews.some(function (entry) { return entry.view === `front`; });
+        const otherViewCount = selectedViews.filter(function (entry) { return entry.view !== `front`; }).length;
+        const invalidFile = selectedViews.find(function (entry) {
+          return ![`image/png`, `image/jpeg`].includes(entry.file.type) || entry.file.size > 5 * 1024 * 1024;
+        });
+        const totalSize = selectedViews.reduce(function (sum, entry) { return sum + entry.file.size; }, 0);
+        const consent = document.getElementById(`tripo-image-consent`);
+        const consentGiven = Boolean(consent && consent.checked);
+        const ready = frontSelected && otherViewCount > 0 && !invalidFile && totalSize <= 15 * 1024 * 1024 && consentGiven;
+
+        button.disabled = isGeneratingTripoModel || !ready;
+        if (!preserveStatus && !isGeneratingTripoModel) {
+          let message = `Add a front image and at least one other view.`;
+          if (invalidFile) message = `Each view must be a PNG or JPEG no larger than 5 MB.`;
+          else if (totalSize > 15 * 1024 * 1024) message = `Keep the combined image size at or below 15 MB.`;
+          else if (frontSelected && otherViewCount > 0 && !consentGiven) message = `Consent is required before images are sent to Tripo3D.`;
+          else if (ready) message = `Ready. Images will be sent to Tripo3D for 3D generation.`;
+          setText(`tripo-generation-status`, message);
+        }
+      };
+
+      function readFileAsDataUrl(file) {
+        return new Promise(function (resolve, reject) {
+          const reader = new FileReader();
+          reader.onload = function () {
+            if (typeof reader.result !== `string`) {
+              reject(new Error(`An image could not be read.`));
+              return;
+            }
+            resolve(reader.result);
+          };
+          reader.onerror = function () {
+            reject(new Error(`An image could not be read.`));
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function readApiResponse(response) {
+        let payload;
+        try {
+          payload = await response.json();
+        } catch (error) {
+          throw new Error(`The BeYou server returned an invalid response.`, { cause: error });
+        }
+        if (!response.ok) {
+          throw new Error(payload && payload.error ? payload.error : `Request failed (${response.status}).`);
+        }
+        return payload;
+      }
+
+      function revokeObjectUrls(urls) {
+        urls.forEach(function (url) { URL.revokeObjectURL(url); });
+      }
+
+      function setGarmentModelSource(source, objectUrls) {
+        const viewer = document.getElementById(`garment-3d-viewer`);
+        if (!viewer) throw new Error(`The 3D model viewer is unavailable.`);
+        const previousUrls = localGarmentModelUrls;
+        localGarmentModelUrls = objectUrls;
+        const releasePrevious = function () {
+          revokeObjectUrls(previousUrls);
+        };
+        viewer.addEventListener(`load`, releasePrevious, { once: true });
+        viewer.addEventListener(`error`, releasePrevious, { once: true });
+        viewer.src = source;
+        viewer.hidden = false;
+      }
+
+      function clearGeneratedGarmentDownload() {
+        const download = document.getElementById(`generated-garment-download`);
+        if (!download) return;
+        download.removeAttribute(`href`);
+        download.hidden = true;
+      }
+
+      function isAllowedTripoAssetUrl(value) {
+        try {
+          const url = new URL(value);
+          return url.protocol === `https:` &&
+            (url.hostname === `tripo3d.ai` || url.hostname.endsWith(`.tripo3d.ai`));
+        } catch {
+          return false;
+        }
+      }
+
+      window.generateTripoGarment = async function generateTripoGarment() {
+        const viewFiles = {};
+        let totalSize = 0;
+        for (const [view, inputId] of Object.entries(tripoViewInputIds)) {
+          const input = document.getElementById(inputId);
+          const file = input && input.files && input.files[0];
+          if (!file) continue;
+          if (![`image/png`, `image/jpeg`].includes(file.type) || file.size === 0 || file.size > 5 * 1024 * 1024) {
+            setText(`tripo-generation-status`, `Each view must be a non-empty PNG or JPEG no larger than 5 MB.`);
+            return;
+          }
+          totalSize += file.size;
+          viewFiles[view] = file;
+        }
+
+        const viewNames = Object.keys(viewFiles);
+        const consent = document.getElementById(`tripo-image-consent`);
+        if (!viewFiles.front || viewNames.length < 2) {
+          setText(`tripo-generation-status`, `Add a front image and at least one other view.`);
+          return;
+        }
+        if (totalSize > 15 * 1024 * 1024) {
+          setText(`tripo-generation-status`, `Keep the combined image size at or below 15 MB.`);
+          return;
+        }
+        if (!consent || !consent.checked) {
+          setText(`tripo-generation-status`, `Consent is required before images are sent to Tripo3D.`);
+          return;
+        }
+
+        isGeneratingTripoModel = true;
+        window.updateTripoGenerateAvailability(true);
+        clearGeneratedGarmentDownload();
+        setText(`tripo-generation-status`, `Sending selected views to Tripo3D. Standard textured generation is about $0.30.`);
+        try {
+          const views = {};
+          for (const view of viewNames) views[view] = await readFileAsDataUrl(viewFiles[view]);
+          const createResponse = await fetch(`/api/garments/3d-generation`, {
+            method: `POST`,
+            headers: { `Content-Type`: `application/json` },
+            body: JSON.stringify({ views: views })
+          });
+          const created = await readApiResponse(createResponse);
+          if (typeof created.taskId !== `string` || !created.taskId) {
+            throw new Error(`The server did not return a generation task ID.`);
+          }
+
+          let result = null;
+          for (let attempt = 0; attempt < 120; attempt++) {
+            await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+            const taskResponse = await fetch(`/api/garments/3d-generation/${encodeURIComponent(created.taskId)}`);
+            const task = await readApiResponse(taskResponse);
+            if (task.status === `success`) {
+              result = task;
+              break;
+            }
+            if ([`failed`, `cancelled`, `banned`, `expired`].includes(task.status)) {
+              throw new Error(task.error || `Tripo3D could not generate a 3D model from these images.`);
+            }
+            setText(`tripo-generation-status`, `Creating 3D model: ${Math.max(0, Math.min(100, task.progress || 0))}%`);
+          }
+          if (!result) throw new Error(`Generation is taking longer than expected. Try checking again later.`);
+          if (!isAllowedTripoAssetUrl(result.modelUrl)) {
+            throw new Error(`Tripo3D returned an unsupported model URL.`);
+          }
+
+          setGarmentModelSource(result.modelUrl, []);
+          const download = document.getElementById(`generated-garment-download`);
+          if (download) {
+            download.href = result.modelUrl;
+            download.hidden = false;
+            download.textContent = result.filesExpireAt
+              ? `Open generated 3D model (expires ${new Date(result.filesExpireAt).toLocaleDateString()})`
+              : `Open generated 3D model`;
+          }
+          const cost = result.costAmount ? ` Actual charge: $${result.costAmount}.` : ``;
+          setText(`tripo-generation-status`, `3D model ready. Rotate it below; it is not fitted to the mannequin.${cost}`);
+        } catch (error) {
+          console.error(`AI garment generation failed.`, error);
+          setText(`tripo-generation-status`, error instanceof Error ? error.message : `AI garment generation failed.`);
+        } finally {
+          isGeneratingTripoModel = false;
+          window.updateTripoGenerateAvailability(true);
+        }
+      };
+
+      window.handleLocalGarmentModel = async function handleLocalGarmentModel(event) {
+        const input = event.target;
+        const files = Array.from(input.files || []);
+        input.value = ``;
+        const modelFile = files.find(function (file) /\.(glb|gltf)$/i.test(file.name));
+        const totalSize = files.reduce(function (sum, file) { return sum + file.size; }, 0);
+        if (!modelFile || totalSize > 150 * 1024 * 1024) {
+          setText(`tripo-generation-status`, `Choose a .glb or .gltf model and keep all selected files under 150 MB.`);
+          return;
+        }
+
+        const createdUrls = [];
+        try {
+          let source;
+          if (/\.glb$/i.test(modelFile.name)) {
+            source = URL.createObjectURL(new Blob([modelFile], { type: `model/gltf-binary` }));
+            createdUrls.push(source);
+          } else {
+            const gltf = JSON.parse(await modelFile.text());
+            if (!gltf.asset || typeof gltf.asset.version !== `string`) {
+              throw new Error(`This is not a valid glTF model.`);
+            }
+            const filesByName = new Map();
+            const resourceUrls = new Map();
+            for (const file of files) {
+              if (filesByName.has(file.name)) throw new Error(`Remove duplicate companion filenames from the selection.`);
+              filesByName.set(file.name, file);
+            }
+            for (const resource of [...(gltf.buffers || []), ...(gltf.images || [])]) {
+              if (!resource.uri || resource.uri.startsWith(`data:`)) continue;
+              if (/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(resource.uri)) {
+                throw new Error(`External .gltf resources are not supported. Select local companion files instead.`);
+              }
+              const pathname = decodeURIComponent(resource.uri.split(/[?#]/)[0]);
+              const filename = pathname.split(/[\\/]/).pop();
+              const file = filesByName.get(filename);
+              if (!file) throw new Error(`Select the .gltf file and its companion file "${filename}".`);
+              let resourceUrl = resourceUrls.get(filename);
+              if (!resourceUrl) {
+                resourceUrl = URL.createObjectURL(file);
+                resourceUrls.set(filename, resourceUrl);
+                createdUrls.push(resourceUrl);
+              }
+              resource.uri = resourceUrl;
+            }
+            const gltfBlob = new Blob([JSON.stringify(gltf)], { type: `model/gltf+json` });
+            source = URL.createObjectURL(gltfBlob);
+            createdUrls.push(source);
+          }
+
+          clearGeneratedGarmentDownload();
+          setGarmentModelSource(source, createdUrls);
+          setText(`tripo-generation-status`, `Local 3D model loaded. Rotate it below; it is not fitted to the mannequin.`);
+        } catch (error) {
+          revokeObjectUrls(createdUrls);
+          console.error(`Unable to load local 3D garment model.`, error);
+          setText(`tripo-generation-status`, error instanceof Error ? error.message : `Unable to load this 3D model.`);
+        }
+      };
+
+      window.addEventListener(`beforeunload`, function () {
+        revokeObjectUrls(localGarmentModelUrls);
+      });
+
+      window.updateGarmentPhotoAlignmentLabel = function updateGarmentPhotoAlignmentLabel(prop, rawValue) {
+        const outputIds = {
+          scale: `garment-photo-scale-value`,
+          offsetX: `garment-photo-horizontal-value`,
+          offsetY: `garment-photo-vertical-value`
+        };
+        const value = Number(rawValue);
+        if (!outputIds[prop] || !Number.isFinite(value)) return;
+        const percent = Math.round(value * 100);
+        setText(outputIds[prop], prop === `scale` ? `${percent}%` : `${percent > 0 ? `+` : ``}${percent}%`);
+      };
+
+      window.updateGarmentPhotoAlignment = function updateGarmentPhotoAlignment(prop, rawValue) {
+        const ranges = {
+          scale: { min: 0.6, max: 1.6 },
+          offsetX: { min: -0.25, max: 0.25 },
+          offsetY: { min: -0.25, max: 0.25 }
+        };
+        const range = ranges[prop];
+        const value = Number(rawValue);
+        const category = appState.activeCategory;
+        const upload = sessionUploads[category];
+        if (!range || !upload || !Number.isFinite(value) || value < range.min || value > range.max) {
+          console.error(`Invalid garment photo alignment input.`, { prop: prop, value: value });
+          return;
+        }
+
+        upload[prop] = value;
+        try {
+          const nextTextures = createUploadTextureSet(upload, category);
+          [upload.texture, upload.leftLegTexture, upload.rightLegTexture].forEach(function (texture) {
+            if (texture) texture.dispose();
+          });
+          Object.assign(upload, nextTextures);
+          refreshAllViews();
+        } catch (error) {
+          console.error(`Unable to update garment photo alignment.`, error);
+          setText(`upload-status-text`, `The photo preview could not be updated. Try another alignment.`);
+        }
+      };
+
       window.handleGarmentUpload = function handleGarmentUpload(event) {
         const input = event.target;
         const file = input && input.files && input.files[0];
@@ -2035,7 +2432,7 @@
               const cx = c.getContext(`2d`);
               if (!cx) throw new Error(`Could not create an image processing context.`);
               cx.drawImage(img, 0, 0, 24, 24);
-              const data = cx.getImageData(4, 4, 16, 16).data;
+              const data = cx.getImageData(0, 0, 24, 24).data;
               let rSum = 0, gSum = 0, bSum = 0, count = 0;
               for (let i = 0; i < data.length; i += 4) {
                 if (data[i + 3] > 100) {
@@ -2045,19 +2442,21 @@
                   count++;
                 }
               }
-              const r = Math.round(rSum / Math.max(1, count));
-              const g = Math.round(gSum / Math.max(1, count));
-              const b = Math.round(bSum / Math.max(1, count));
-              const hex = `#` + [r, g, b].map(function (v) { return v.toString(16).padStart(2, `0`); }).join(``);
+              const hex = count
+                ? `#` + [rSum, gSum, bSum].map(function (sum) { return Math.round(sum / count).toString(16).padStart(2, `0`); }).join(``)
+                : appState.outfit[cat].hex;
 
-              let tex = null;
-              if (typeof THREE !== `undefined`) {
-                tex = new THREE.Texture(img);
-                tex.colorSpace = THREE.SRGBColorSpace;
-                tex.needsUpdate = true;
-              }
+              const upload = {
+                dataUrl: dataUrl,
+                image: img,
+                baseColor: hex,
+                scale: 1,
+                offsetX: 0,
+                offsetY: 0
+              };
+              Object.assign(upload, createUploadTextureSet(upload, cat));
               clearSessionUpload(cat);
-              sessionUploads[cat] = { dataUrl: dataUrl, texture: tex };
+              sessionUploads[cat] = upload;
               appState.outfit[cat].id = `custom-${cat}`;
               appState.outfit[cat].name = file.name.replace(/\.[^.]+$/, ``).slice(0, 28).trim() || `Custom garment`;
               appState.outfit[cat].hex = hex;
@@ -2546,6 +2945,21 @@
           });
         }
         document.addEventListener(`keydown`, function (e) {
+          if (e.key === `Tab` && document.body.classList.contains(`mobile-pose-settings-open`)) {
+            const panel = document.getElementById(`pose-settings-panel`);
+            if (panel) {
+              const focusable = Array.from(panel.querySelectorAll(`button:not(:disabled), input:not(:disabled), select:not(:disabled)`));
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (first && last && e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+              } else if (first && last && !e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+              }
+            }
+          }
           if (e.key === `Escape`) {
             window.closeSuggestionModal();
             if (document.body.classList.contains(`mobile-fitting-settings-open`)) {

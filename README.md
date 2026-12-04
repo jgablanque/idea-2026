@@ -11,7 +11,22 @@ BeYou is split into a browser frontend and a local Node.js backend. The frontend
 
 The server binds to `127.0.0.1` by default. Settings and suggestions are stored in `data/beyou.sqlite`, which is ignored by Git. Set `PORT`, `HOST`, or `DATABASE_PATH` to override the defaults.
 
+Pose Coach uses the device's front camera by default. Camera access needs browser permission and a secure origin (HTTPS or localhost). For a phone accessing a separately hosted app, use an HTTPS-enabled deployment. Camera video stays in the browser.
+
 This version is intended for one local user and does not include accounts or multi-user access control. Do not expose it to a public network without adding authentication and deployment hardening.
+
+## AI 3D garment previews (optional)
+
+Set `TRIPO_API_KEY` in the backend environment before starting BeYou to enable hosted multiview generation. On Windows PowerShell:
+
+```powershell
+$env:TRIPO_API_KEY = "your-key"
+npm start
+```
+
+The user must explicitly consent before BeYou sends garment images to Tripo3D. Provide a front PNG/JPEG and at least one other view (left, back, or right); use consistent lighting and keep each image at or below 5 MB and the combined size at or below 15 MB. BeYou forwards the images to Tripo3D and does not store them. Tripo generation is asynchronous and usage-based; its listed standard textured multiview model price is currently about $0.30. Generated files are retained by Tripo for a limited time, so download results you want to keep.
+
+The resulting GLB is a rotatable 3D preview, not a garment fitted or simulated on the BeYou mannequin. AI reconstruction and automatic size estimation can be inaccurate; BeYou does not guarantee fit. Local `.glb` files and `.gltf` files with their referenced companion files can also be previewed in the browser without sending them to Tripo.
 
 ## Project layout
 
@@ -24,3 +39,5 @@ This version is intended for one local user and does not include accounts or mul
 - `GET /api/health` checks server availability.
 - `GET` and `PUT /api/state` load and save app settings.
 - `GET` and `POST /api/suggestions` list and save suggestions.
+- `POST /api/garments/3d-generation` submits consented garment views to Tripo3D.
+- `GET /api/garments/3d-generation/:taskId` checks a generation task.

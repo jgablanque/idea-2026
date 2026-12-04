@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { createApp } = require('../backend/server');
+const { createTripoClient, validateViews } = require('../backend/tripo');
 
 const defaultState = {
   theme: 'light',
@@ -53,9 +54,9 @@ const defaultState = {
   arState: { presetId: 'wide-leg', tiltAngle: -15, distance: 2.1, stanceOffset: 0 }
 };
 
-async function startTestServer(t) {
+async function startTestServer(t, appOptions = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'beyou-test-'));
-  const app = createApp({ databasePath: path.join(directory, 'test.sqlite') });
+  const app = createApp({ ...appOptions, databasePath: path.join(directory, 'test.sqlite') });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => {
     server.once('listening', resolve);
@@ -154,4 +155,103 @@ test('server delivers the frontend from the project root URL', async (t) => {
   const response = await fetch(baseUrl);
   assert.equal(response.status, 200);
   assert.match(await response.text(), /BeYou — Virtual Fitting Room/);
+});
+
+test('AI garment generation requires an explicit backend provider configuration', async (t) => {
+  const baseUrl = await startTestServer(t, { tripoClient: null });
+  const response = await fetch(`${baseUrl}/api/garments/3d-generation`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ views: {} })
+  });
+
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /TRIPO_API_KEY/);
+});
+
+test('AI garment generation validates multiview input and returns a rotatable model task', async (t) => {
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  let receivedImages = [];
+  const tripoClient = {
+    async createModelTask(images) {
+      receivedImages = images;
+      return 'task-123';
+    },
+    async getTask(taskId) {
+      assert.equal(taskId, 'task-123');
+      return {
+        status: 'success',
+        progress: 100,
+        output: {
+          model_url: 'https://cdn.tripo3d.ai/output/model.glb',
+          rendered_image_url: 'https://cdn.tripo3d.ai/output/preview.png'
+        },
+        cost_amount: '0.30',
+        files_expire_at: '2026-12-12T00:00:00Z'
+      };
+    }
+  };
+  const baseUrl = await startTestServer(t, { tripoClient });
+  const invalidResponse = await fetch(`${baseUrl}/api/garments/3d-generation`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ views: { front: png } })
+  });
+  assert.equal(invalidResponse.status, 400);
+  assert.match((await invalidResponse.json()).error, /at least one/);
+
+  const createResponse = await fetch(`${baseUrl}/api/garments/3d-generation`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ views: { front: png, back: png } })
+  });
+  assert.equal(createResponse.status, 202);
+  assert.deepEqual(await createResponse.json(), { taskId: 'task-123' });
+  assert.deepEqual(receivedImages.map((image) => image.view), ['front', 'back']);
+
+  const resultResponse = await fetch(`${baseUrl}/api/garments/3d-generation/task-123`);
+  assert.equal(resultResponse.status, 200);
+  assert.deepEqual(await resultResponse.json(), {
+    taskId: 'task-123',
+    status: 'success',
+    progress: 100,
+    modelUrl: 'https://cdn.tripo3d.ai/output/model.glb',
+    previewUrl: 'https://cdn.tripo3d.ai/output/preview.png',
+    costAmount: '0.30',
+    filesExpireAt: '2026-12-12T00:00:00Z'
+  });
+});
+
+test('Tripo client uploads each image and submits ordered multiview task inputs', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  const validation = validateViews({ front: png, back: png });
+  assert.equal(validation.error, undefined);
+  const requests = [];
+  const client = createTripoClient({
+    apiKey: 'test-key',
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      assert.equal(options.headers.Authorization, 'Bearer test-key');
+      if (url.endsWith('/files')) {
+        assert.ok(options.body instanceof FormData);
+        const file = options.body.get('file');
+        assert.match(file.name, /^(front|back)\.png$/);
+        return Response.json({ code: 0, data: { file_token: `file-${requests.length}` } });
+      }
+      if (url.endsWith('/generation/multiview-to-model')) {
+        return Response.json({ code: 0, data: { task_id: 'task-456' } });
+      }
+      return Response.json({ code: 0, data: { task_id: 'task-456', status: 'running' } });
+    }
+  });
+
+  assert.equal(await client.createModelTask(validation.images), 'task-456');
+  const generationRequest = requests[2];
+  assert.equal(generationRequest.options.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(generationRequest.options.body).inputs, [
+    { front: 'file-1' },
+    { back: 'file-2' }
+  ]);
+  assert.deepEqual(await client.getTask('task-456'), { task_id: 'task-456', status: 'running' });
+  assert.match(requests[3].url, /\/v3\/tasks\/task-456$/);
 });

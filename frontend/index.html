@@ -13,6 +13,7 @@
 
   <script src="https://unpkg.com/lucide@1.43.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.1.0/model-viewer.min.js"></script>
 
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -268,7 +269,7 @@
             <div class="tile-header">
               <div>
                 <h2 class="tile-title">Garment upload &amp; outfit pairing</h2>
-                <p class="tile-subtitle">Pair Tops, Bottoms, and Shoes or upload your own garment photos.</p>
+                <p class="tile-subtitle">Upload a front-view garment image for a 3D visual preview. Fit is not measured from the photo.</p>
               </div>
             </div>
 
@@ -305,7 +306,7 @@
                 </div>
                 <div>
                   <strong id="upload-slot-heading">Upload a photo for Top</strong>
-                  <p class="tile-subtitle" id="upload-status-text">Visual texture preview only. Use a front-facing photo; backgrounds and garment fit are not automatically adjusted.</p>
+                  <p class="tile-subtitle" id="upload-status-text">Use a front-view transparent PNG for the cleanest preview. The photo does not measure fit.</p>
                 </div>
               </div>
               <div>
@@ -315,7 +316,77 @@
                   <span>Upload photo</span>
                 </button>
               </div>
+              <div class="garment-photo-alignment" id="garment-photo-alignment" hidden>
+                <div class="slider-field">
+                  <div class="slider-label-row">
+                    <label for="garment-photo-scale">Photo size</label>
+                    <output id="garment-photo-scale-value">100%</output>
+                  </div>
+                  <input type="range" id="garment-photo-scale" min="0.6" max="1.6" step="0.01" value="1"
+                    oninput="updateGarmentPhotoAlignmentLabel('scale', this.value)"
+                    onchange="updateGarmentPhotoAlignment('scale', this.value)">
+                </div>
+                <div class="slider-field">
+                  <div class="slider-label-row">
+                    <label for="garment-photo-horizontal">Left / right</label>
+                    <output id="garment-photo-horizontal-value">0%</output>
+                  </div>
+                  <input type="range" id="garment-photo-horizontal" min="-0.25" max="0.25" step="0.01" value="0"
+                    oninput="updateGarmentPhotoAlignmentLabel('offsetX', this.value)"
+                    onchange="updateGarmentPhotoAlignment('offsetX', this.value)">
+                </div>
+                <div class="slider-field">
+                  <div class="slider-label-row">
+                    <label for="garment-photo-vertical">Up / down</label>
+                    <output id="garment-photo-vertical-value">0%</output>
+                  </div>
+                  <input type="range" id="garment-photo-vertical" min="-0.25" max="0.25" step="0.01" value="0"
+                    oninput="updateGarmentPhotoAlignmentLabel('offsetY', this.value)"
+                    onchange="updateGarmentPhotoAlignment('offsetY', this.value)">
+                </div>
+              </div>
             </div>
+
+            <section class="ai-garment-panel" aria-labelledby="ai-garment-heading">
+              <div>
+                <h3 class="tile-title" id="ai-garment-heading">AI 3D garment preview</h3>
+                <p class="tile-subtitle">Create a rotatable model from front and side views. This reconstructs the item; it does not fit or simulate it on the mannequin.</p>
+              </div>
+              <div class="garment-view-inputs">
+                <label for="ai-garment-front">Front (required)
+                  <input type="file" id="ai-garment-front" accept="image/png,image/jpeg" onchange="updateTripoGenerateAvailability()">
+                </label>
+                <label for="ai-garment-left">Left (optional)
+                  <input type="file" id="ai-garment-left" accept="image/png,image/jpeg" onchange="updateTripoGenerateAvailability()">
+                </label>
+                <label for="ai-garment-back">Back (optional)
+                  <input type="file" id="ai-garment-back" accept="image/png,image/jpeg" onchange="updateTripoGenerateAvailability()">
+                </label>
+                <label for="ai-garment-right">Right (optional)
+                  <input type="file" id="ai-garment-right" accept="image/png,image/jpeg" onchange="updateTripoGenerateAvailability()">
+                </label>
+              </div>
+              <label class="provider-consent" for="tripo-image-consent">
+                <input type="checkbox" id="tripo-image-consent" onchange="updateTripoGenerateAvailability()">
+                <span>Send these images to Tripo3D. A standard textured model currently costs about $0.30; AI results may be inaccurate.</span>
+              </label>
+              <div class="ai-garment-actions">
+                <button type="button" class="btn-secondary" id="generate-3d-garment-btn" onclick="generateTripoGarment()" disabled>
+                  Generate 3D model
+                </button>
+                <p id="tripo-generation-status" role="status" aria-live="polite">Add a front image and at least one other view.</p>
+              </div>
+              <div class="local-garment-model">
+                <label for="local-garment-model-input">Or preview a 3D garment file (.glb or .gltf)</label>
+                <input type="file" id="local-garment-model-input" multiple accept=".glb,.gltf,.bin,.png,.jpg,.jpeg" onchange="handleLocalGarmentModel(event)">
+                <p class="tile-subtitle">For .gltf files, include their referenced .bin and texture files. These files stay in your browser.</p>
+              </div>
+              <model-viewer id="garment-3d-viewer" class="garment-3d-viewer" camera-controls auto-rotate
+                shadow-intensity="1" alt="Rotatable 3D garment preview" hidden></model-viewer>
+              <a id="generated-garment-download" class="generated-garment-download" target="_blank" rel="noopener noreferrer" hidden>
+                Open generated 3D model
+              </a>
+            </section>
 
             <!-- Curated Studio Wardrobe Picker for Selected Category -->
             <div class="wardrobe-grid" id="wardrobe-grid">
@@ -516,11 +587,11 @@
               <video id="ar-camera-video" playsinline muted aria-hidden="true"></video>
               <canvas id="ar-canvas" width="360" height="600" aria-label="Pose Coach camera preview"></canvas>
               <div class="ar-hud-bar">
-                <span class="ar-badge" id="ar-pitch-badge">Tilt: -15°</span>
-                <span class="ar-badge locked" id="ar-match-badge">Match 88%</span>
+                <span class="ar-badge" id="ar-pitch-badge">Guide: -15°</span>
+                <span class="ar-badge locked" id="ar-match-badge">Setup 88%</span>
               </div>
               <div class="ar-bottom-hud">
-                <div class="ar-guidance-pill" id="ar-guidance-text">Good framing - ready to capture</div>
+                <div class="ar-guidance-pill" id="ar-guidance-text">Guide ready - position yourself in frame</div>
                 <div class="ar-camera-controls">
                   <button type="button" class="btn-secondary" id="toggle-ar-camera-btn" aria-pressed="false" onclick="toggleArCamera()">Start camera</button>
                   <span class="ar-camera-status" id="ar-camera-status" role="status" aria-live="polite">Preview mode</span>
@@ -536,9 +607,12 @@
 
         <!-- Pose controls and comparison -->
         <div class="controls-stack">
-          <div class="tile pose-settings-tile" id="pose-settings-panel" role="dialog" aria-modal="false" aria-labelledby="pose-settings-title" aria-hidden="false">
+          <div class="tile pose-settings-tile" id="pose-settings-panel" role="region" aria-modal="false" aria-labelledby="pose-guide-title" aria-hidden="false">
             <div class="mobile-pose-settings-header">
-              <h2 id="pose-settings-title">Camera settings</h2>
+              <div>
+                <h2 id="pose-settings-title">Camera settings</h2>
+                <p class="mobile-pose-settings-note">Manual guide; no body tracking.</p>
+              </div>
               <button type="button" class="btn-secondary" onclick="closeMobilePoseSettings()">
                 <i data-lucide="check" aria-hidden="true"></i>
                 <span>Done</span>
@@ -546,8 +620,8 @@
             </div>
             <div class="tile-header pose-settings-titlebar">
               <div>
-                <h2 class="tile-title">Camera guide</h2>
-                <p class="tile-subtitle">Low angle for trousers; level for tops.</p>
+                <h2 class="tile-title" id="pose-guide-title">Camera guide</h2>
+                <p class="tile-subtitle">Manual guide; no body tracking.</p>
               </div>
             </div>
 
@@ -590,7 +664,7 @@
 
                 <div class="slider-field">
                   <div class="slider-label-row">
-                    <label for="slider-ar-distance">Distance</label>
+                    <label for="slider-ar-distance">Target distance</label>
                     <span class="unit-tag" id="label-ar-distance">2.1 m</span>
                   </div>
                   <input type="range" id="slider-ar-distance" min="1.4" max="2.8" step="0.1" value="2.1" oninput="setArDistance(this.value)">
@@ -614,7 +688,7 @@
                 <h2 class="tile-title" style="font-size: var(--subhead-size);">Compare fit</h2>
                 <p class="tile-subtitle">Your capture vs. 3D mannequin.</p>
               </div>
-              <span class="hud-pill" id="ar-post-score">Match: 92%</span>
+              <span class="hud-pill" id="ar-post-score">Setup: 92%</span>
             </div>
 
             <div class="comparison-grid">
