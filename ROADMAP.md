@@ -11,7 +11,7 @@ Improvements to the 3D Room (fitting room) feature, from the senior review of 20
 
 ## Main items (in priority order)
 
-- [ ] **1. Real garment size charts** · `P1 · L`
+- [x] **1. Real garment size charts** · `P1 · L` (feat(fitting-room): garment size charts drive fit map and size recommendation)
   Give every garment measurements per size (chest, waist, hip, length). Work out both the fit map and the recommended size from that same data.
   - Done when: the fit map and the recommended size come from the same size chart and can never disagree on one screen.
   - Code: fit zones [app.js:167](frontend/app.js#L167), size bands [app.js:1600](frontend/app.js#L1600), wardrobe data [app.js:29](frontend/app.js#L29)

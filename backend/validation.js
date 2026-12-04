@@ -15,6 +15,7 @@ const GARMENT_TYPES = {
   shoes: ['loafer', 'trainer', 'boot', 'court']
 };
 const CUTS = ['slim', 'tailored', 'relaxed', 'oversized'];
+const GARMENT_SIZES = ['auto', 'S', 'M', 'L', 'XL'];
 const FORMALITIES = ['casual', 'smart-casual', 'formal', 'active'];
 const SUGGESTION_CATEGORIES = [
   '3D Room',
@@ -68,7 +69,15 @@ function validateAppState(state) {
     'distortStrength',
     'arState'
   ];
-  if (!hasExactKeys(state, keys)) return 'App settings have an unexpected shape.';
+  // `sizes` is optional so settings saved before garment sizing still load.
+  const stateKeys = isRecord(state) && Object.prototype.hasOwnProperty.call(state, 'sizes') ? keys.concat('sizes') : keys;
+  if (!hasExactKeys(state, stateKeys)) return 'App settings have an unexpected shape.';
+  if (state.sizes !== undefined && (
+    !hasExactKeys(state.sizes, ['top', 'bottom', 'shoes']) ||
+    Object.values(state.sizes).some((size) => !GARMENT_SIZES.includes(size))
+  )) {
+    return 'Garment sizes are invalid.';
+  }
   if (!['light', 'dark'].includes(state.theme)) return 'Theme is invalid.';
   if (!['fitting', 'webcam', 'ar-coach'].includes(state.activeTab)) return 'Active studio is invalid.';
   if (!['top', 'bottom', 'shoes'].includes(state.activeCategory)) return 'Active outfit category is invalid.';

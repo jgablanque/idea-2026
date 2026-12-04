@@ -104,6 +104,22 @@ test('settings persist in SQLite and invalid settings are rejected', async (t) =
   assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), defaultState);
 });
 
+test('chosen garment sizes persist and invalid sizes are rejected', async (t) => {
+  const baseUrl = await startTestServer(t);
+  const put = (state) => fetch(`${baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(state)
+  });
+
+  const withSizes = { ...defaultState, sizes: { top: 'L', bottom: 'auto', shoes: 'auto' } };
+  assert.equal((await put(withSizes)).status, 204);
+  assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), withSizes);
+
+  assert.equal((await put({ ...defaultState, sizes: { top: 'XXL', bottom: 'auto', shoes: 'auto' } })).status, 400);
+  assert.equal((await put({ ...defaultState, sizes: { top: 'M' } })).status, 400);
+});
+
 test('suggestions are validated and persisted', async (t) => {
   const baseUrl = await startTestServer(t);
   const categories = [
