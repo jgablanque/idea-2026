@@ -69,9 +69,20 @@ function validateAppState(state) {
     'distortStrength',
     'arState'
   ];
-  // `sizes` is optional so settings saved before garment sizing still load.
-  const stateKeys = isRecord(state) && Object.prototype.hasOwnProperty.call(state, 'sizes') ? keys.concat('sizes') : keys;
+  // Later additions are optional so settings saved by older versions still load.
+  const optionalKeys = ['sizes', 'mannequin'];
+  const stateKeys = isRecord(state)
+    ? keys.concat(optionalKeys.filter((key) => Object.prototype.hasOwnProperty.call(state, key)))
+    : keys;
   if (!hasExactKeys(state, stateKeys)) return 'App settings have an unexpected shape.';
+  if (state.mannequin !== undefined && (
+    !hasExactKeys(state.mannequin, ['bodyType', 'skinTone', 'hair']) ||
+    !['female', 'neutral', 'male'].includes(state.mannequin.bodyType) ||
+    !Number.isInteger(state.mannequin.skinTone) || state.mannequin.skinTone < 0 || state.mannequin.skinTone > 7 ||
+    !['bob', 'short', 'ponytail', 'none'].includes(state.mannequin.hair)
+  )) {
+    return 'Mannequin settings are invalid.';
+  }
   if (state.sizes !== undefined && (
     !hasExactKeys(state.sizes, ['top', 'bottom', 'shoes']) ||
     Object.values(state.sizes).some((size) => !GARMENT_SIZES.includes(size))
@@ -97,7 +108,10 @@ function validateAppState(state) {
   const outfitKeys = ['top', 'bottom', 'shoes'];
   if (!hasExactKeys(state.outfit, outfitKeys)) return 'Outfit settings are invalid.';
   for (const category of outfitKeys) {
-    if (!validateGarment(state.outfit[category], category)) return `Outfit item "${category}" is invalid.`;
+    // null = nothing worn in that slot
+    if (state.outfit[category] !== null && !validateGarment(state.outfit[category], category)) {
+      return `Outfit item "${category}" is invalid.`;
+    }
   }
 
   const filterKeys = ['hearts', 'distort', 'glow', 'vintage'];

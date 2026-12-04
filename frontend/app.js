@@ -79,13 +79,11 @@
         activeTab: `fitting`,
         body: Object.assign({}, BODY_DEFAULTS),
         activeCategory: `top`,
-        outfit: {
-          top:    Object.assign({}, WARDROBE.top[0]),
-          bottom: Object.assign({}, WARDROBE.bottom[0]),
-          shoes:  Object.assign({}, WARDROBE.shoes[0])
-        },
+        // null = nothing worn in that slot (the mannequin keeps its underwear on)
+        outfit: { top: null, bottom: null, shoes: null },
         sizeSystem: `uk`,
         sizes: { top: `auto`, bottom: `auto`, shoes: `auto` },
+        mannequin: { bodyType: `female`, skinTone: 2, hair: `bob` },
         fitMapEnabled: false,
         wireframeEnabled: false,
         webcamFilters: {
@@ -167,10 +165,25 @@
 
       const sizing = window.beYouSizing;
       const CATEGORY_TITLES = { top: `Top`, bottom: `Bottom`, shoes: `Shoes` };
+      const CATEGORY_PLURALS = { top: `tops`, bottom: `bottoms`, shoes: `shoes` };
 
-      // Fit of one garment at its selected size ('auto' = recommended). Null for shoes (no foot input yet).
-      function currentFit(cat) {
-        const garment = appState.outfit[cat];
+      const OUTFIT_CATEGORIES = [`top`, `bottom`, `shoes`];
+      const UNDERWEAR_HEX = `#cfc5ba`;
+
+      function wornItems() {
+        return OUTFIT_CATEGORIES.map(function (cat) { return appState.outfit[cat]; }).filter(Boolean);
+      }
+
+      // Colour a 2D drawing uses for a slot: the garment, or underwear when nothing is worn.
+      function slotHex(cat) {
+        return appState.outfit[cat] ? appState.outfit[cat].hex : UNDERWEAR_HEX;
+      }
+
+      // Fit of one garment at its selected size ('auto' = recommended).
+      // Null when nothing is worn there, and for shoes (no foot input yet).
+      function currentFit(cat, garment) {
+        if (garment === undefined) garment = appState.outfit[cat];
+        if (!garment) return null;
         const recommendation = sizing.recommendSize(appState.body, cat, garment);
         if (!recommendation) return null;
         const choice = appState.sizes[cat];
@@ -194,23 +207,27 @@
         return SIZE_SYSTEMS[system][sizing.SIZES.indexOf(size)];
       }
 
+      // Scores the worn items; null when fewer than two are worn.
       function computeStyleScorecard() {
+        const items = wornItems();
+        if (items.length < 2) return null;
         const top = appState.outfit.top;
         const bot = appState.outfit.bottom;
-        const shoe = appState.outfit.shoes;
 
-        const c1 = rgbToHsl.apply(null, Object.values(hexToRgb(top.hex)));
-        const c2 = rgbToHsl.apply(null, Object.values(hexToRgb(bot.hex)));
-        const c3 = rgbToHsl.apply(null, Object.values(hexToRgb(shoe.hex)));
+        const colours = items.map(function (item) { return rgbToHsl.apply(null, Object.values(hexToRgb(item.hex))); });
 
         // Colour harmony: neutrals (s < 22) harmonize effortlessly; saturated hues check hue distance
-        const satCount = [c1, c2, c3].filter(function (c) { return c.s > 22; }).length;
-        const hueDiff = Math.min(Math.abs(c1.h - c2.h), 360 - Math.abs(c1.h - c2.h));
+        const saturated = colours.filter(function (c) { return c.s > 22; });
+        const satCount = saturated.length;
+        const hueDiff = satCount >= 2
+          ? Math.min(Math.abs(saturated[0].h - saturated[1].h), 360 - Math.abs(saturated[0].h - saturated[1].h))
+          : 0;
         let colourScore = 92;
         let colourNote = `Balanced neutral anchor with cohesive tonal contrast.`;
 
         if (satCount === 0) {
-          const lumSpread = Math.max(c1.l, c2.l, c3.l) - Math.min(c1.l, c2.l, c3.l);
+          const lightness = colours.map(function (c) { return c.l; });
+          const lumSpread = Math.max.apply(null, lightness) - Math.min.apply(null, lightness);
           colourScore = lumSpread >= 20 ? 95 : 86;
           colourNote = lumSpread >= 20
             ? `Clean tonal contrast across monochrome and earth neutrals.`
@@ -229,14 +246,17 @@
           colourNote = `Competing mid-saturation hues — swap one garment to a neutral anchor to raise harmony.`;
         }
 
-        // Silhouette proportion score
+        // Silhouette proportion score (needs a top and a bottom)
         const b = appState.body;
         const legRatio = 1 - (b.torsoLength / b.height);
         const shoulderHipRatio = b.shoulderWidth / (b.hipWidth * 0.38);
         let silScore = 88;
         let silNote = `Balanced upper-to-lower garment volume.`;
 
-        if ((top.cut === `tailored` || top.cut === `slim`) && (bot.cut === `oversized` || bot.cut === `relaxed`)) {
+        if (!top || !bot) {
+          silScore = null;
+          silNote = `Wear a top and a bottom to judge the silhouette.`;
+        } else if ((top.cut === `tailored` || top.cut === `slim`) && (bot.cut === `oversized` || bot.cut === `relaxed`)) {
           silScore = 94;
           silNote = `Fitted or tailored upper cut balances wide lower drip, elongating the leg line.`;
         } else if (top.cut === `oversized` && bot.cut === `slim`) {
@@ -254,23 +274,26 @@
 
         // Formality matching
         const formRank = { active: 1, casual: 2, 'smart-casual': 3, formal: 4 };
-        const ranks = [formRank[top.formality] || 3, formRank[bot.formality] || 3, formRank[shoe.formality] || 3];
-        const spread = Math.max.apply(null, ranks) - Math.min.apply(null, ranks);
+        const ranked = items.map(function (item) { return { item: item, rank: formRank[item.formality] || 3 }; })
+          .sort(function (x, y) { return x.rank - y.rank; });
+        const spread = ranked[ranked.length - 1].rank - ranked[0].rank;
         let formScore = 94;
-        let formNote = `All three pieces align cleanly within a unified dress register.`;
+        let formNote = `All pieces align cleanly within a unified dress register.`;
 
         if (spread === 0) {
           formScore = 96;
-          formNote = `Cohesive ${top.formality.replace(`-`, ` `)} dress code from top to footwear.`;
+          formNote = `Cohesive ${items[0].formality.replace(`-`, ` `)} dress code across every piece.`;
         } else if (spread === 1) {
           formScore = 89;
           formNote = `High-low crossover works well — relaxed contrast adds modern polish.`;
         } else {
           formScore = 72;
-          formNote = `Formality gap detected (${top.formality} vs ${shoe.formality}) — swap footwear or outerwear to unify.`;
+          formNote = `Formality gap detected (${ranked[0].item.name}: ${ranked[0].item.formality} vs ${ranked[ranked.length - 1].item.name}: ${ranked[ranked.length - 1].item.formality}) — swap one of them to unify.`;
         }
 
-        const overall = Math.round(colourScore * 0.35 + silScore * 0.35 + formScore * 0.30);
+        const overall = silScore === null
+          ? Math.round(colourScore * 0.5 + formScore * 0.5)
+          : Math.round(colourScore * 0.35 + silScore * 0.35 + formScore * 0.30);
         return {
           overall: overall,
           colour: { score: colourScore, note: colourNote },
@@ -497,6 +520,7 @@
 
             threeCtx = { container: container, renderer: renderer, scene: scene, camera: camera, grid: grid, rootGroup: rootGroup };
             rebuild3DMannequin();
+            loadRealMannequin();
 
           } catch (e) {
             threeCtx = null;
@@ -526,10 +550,61 @@
         });
 
         bindViewportInteractions(container);
+        bindWardrobePreview();
         start3DLoop();
       }
 
+      let realMannequin = null;
+      let wardrobePreview = null; // { cat, item } shown on hover/focus, not worn
+      let mannequinDirty = false;
+
+      // Rebuilds are coalesced to at most one per animation frame (see start3DLoop).
       function rebuild3DMannequin() {
+        mannequinDirty = true;
+      }
+
+      function loadRealMannequin() {
+        if (!window.beYouMannequin || !window.GLTFLoader || !threeCtx) return;
+        const status = document.getElementById(`mannequin-loading`);
+        if (status) status.hidden = false;
+        window.beYouMannequin.load(THREE, window.GLTFLoader, `/assets/mannequin.glb`, `/assets/mannequin.json`, function (fraction) {
+          if (status) status.textContent = `Loading mannequin… ${Math.round(fraction * 100)}%`;
+        }).then(function (mannequin) {
+          realMannequin = mannequin;
+          threeCtx.scene.add(mannequin.group);
+          rebuild3DMannequin();
+          if (status) status.hidden = true;
+        }).catch(function (error) {
+          console.error(`The realistic mannequin could not load; showing the simple one.`, error);
+          if (status) {
+            status.textContent = `Showing the simple mannequin: the realistic one could not load.`;
+            setTimeout(function () { status.hidden = true; }, 5000);
+          }
+        });
+      }
+
+      function mannequinParams() {
+        const upload = function (cat) { return sessionUploads[cat] ? sessionUploads[cat].texture : null; };
+        const previewed = function (cat) { return Boolean(wardrobePreview && wardrobePreview.cat === cat); };
+        const outfit = Object.assign({}, appState.outfit);
+        if (wardrobePreview) outfit[wardrobePreview.cat] = wardrobePreview.item;
+        return {
+          body: appState.body,
+          bust: sizing.bodyMeasures(appState.body).chest,
+          bodyType: appState.mannequin.bodyType,
+          skinTone: appState.mannequin.skinTone,
+          hair: appState.mannequin.hair,
+          outfit: outfit,
+          fit: { top: zoneIndex(currentFit(`top`, outfit.top)), bottom: zoneIndex(currentFit(`bottom`, outfit.bottom)) },
+          textures: { top: previewed(`top`) ? null : upload(`top`), bottom: previewed(`bottom`) ? null : upload(`bottom`), shoes: previewed(`shoes`) ? null : upload(`shoes`) },
+          fitMap: appState.fitMapEnabled,
+          wireframe: appState.wireframeEnabled,
+          colorForZone: function (zone, fallback) { return appState.fitMapEnabled ? tierColor(zone, fallback) : fallback; },
+          loft: function (rings) { return buildLoftedGeometry(smoothRings(rings), 28); }
+        };
+      }
+
+      function buildMannequinNow() {
         if (!threeCtx) return;
         const root = threeCtx.rootGroup;
         while (root.children.length > 0) {
@@ -539,9 +614,27 @@
           root.remove(child);
         }
 
+        if (realMannequin) {
+          try {
+            realMannequin.update(mannequinParams());
+            return;
+          } catch (error) {
+            console.error(`The realistic mannequin failed to update; showing the simple one.`, error);
+            threeCtx.scene.remove(realMannequin.group);
+            realMannequin.dispose();
+            realMannequin = null;
+          }
+        }
+
         const b = appState.body;
         const topZ = zoneIndex(currentFit(`top`));
         const botZ = zoneIndex(currentFit(`bottom`));
+        // Simple mannequin: empty slots are drawn as underwear-coloured basics.
+        const dressed = {
+          top: appState.outfit.top || { hex: UNDERWEAR_HEX, cut: `slim`, styleType: `tee` },
+          bottom: appState.outfit.bottom || { hex: UNDERWEAR_HEX, cut: `slim`, styleType: `straight` },
+          shoes: appState.outfit.shoes || { hex: getTokenColor(`--mannequin-skin`), styleType: `loafer` }
+        };
 
         const hScale = b.height / 174;
         const massFactor = Math.sqrt(b.weight / 68);
@@ -568,9 +661,9 @@
 
         const skinCol = new THREE.Color(getTokenColor(`--mannequin-skin`));
         const jointCol = new THREE.Color(getTokenColor(`--mannequin-joint`));
-        const topCol = new THREE.Color(appState.outfit.top.hex);
-        const botCol = new THREE.Color(appState.outfit.bottom.hex);
-        const shoeCol = new THREE.Color(appState.outfit.shoes.hex);
+        const topCol = new THREE.Color(dressed.top.hex);
+        const botCol = new THREE.Color(dressed.bottom.hex);
+        const shoeCol = new THREE.Color(dressed.shoes.hex);
 
         const useFitMap = appState.fitMapEnabled;
         const useWire = appState.wireframeEnabled;
@@ -624,7 +717,7 @@
         // Arms (dynamic shoulder anchor & sleeve coverage)
         const armRadiusUpper = 0.046 * massFactor + topChestSpread * 0.5;
         const armRadiusWrist = 0.030 * massFactor;
-        const sleeveEndFactor = appState.outfit.top.styleType === `tee` ? 0.42 : 0.88;
+        const sleeveEndFactor = dressed.top.styleType === `tee` ? 0.42 : 0.88;
         const armLen = 0.54 * hScale;
 
         [-1, 1].forEach(function (side) {
@@ -661,7 +754,7 @@
 
         // Bottom Garment (Skirt vs Trousers)
         // Leg shape still follows the cut (no thigh/knee measurements); waist and hips follow the fit.
-        const botCutSpread = { slim: 0.008, tailored: 0.020, relaxed: 0.038, oversized: 0.062 }[appState.outfit.bottom.cut] || 0.024;
+        const botCutSpread = { slim: 0.008, tailored: 0.020, relaxed: 0.038, oversized: 0.062 }[dressed.bottom.cut] || 0.024;
         const hipSpread = girthSpread(botZ.hips);
         const botWaistSpread = girthSpread(botZ.waist);
         const colInseam = useFitMap ? tierColor(botZ.inseam, colHip) : botCol;
@@ -679,7 +772,7 @@
           botMatOpts.color = new THREE.Color(0xffffff);
         }
 
-        if (appState.outfit.bottom.styleType === `skirt`) {
+        if (dressed.bottom.styleType === `skirt`) {
           const skirtHemY = kneeY - 0.14;
           const skirtRings = [
             { y: skirtHemY, rx: hipRx + botCutSpread * 1.6, rz: hipRz + botCutSpread * 1.4, color: colInseam },
@@ -710,7 +803,7 @@
 
           const thighRx = 0.078 * massFactor + botCutSpread * 0.7;
           const kneeRx = 0.062 * massFactor + botCutSpread * 0.85;
-          const ankleRx = appState.outfit.bottom.styleType === `wide`
+          const ankleRx = dressed.bottom.styleType === `wide`
             ? 0.072 * massFactor + botCutSpread * 1.1
             : 0.046 * massFactor + botCutSpread * 0.55;
 
@@ -745,7 +838,7 @@
             wireframe: useWire,
             transparent: false
           });
-          const shoeHeight = appState.outfit.shoes.styleType === `boot` ? 0.14 : 0.065;
+          const shoeHeight = dressed.shoes.styleType === `boot` ? 0.14 : 0.065;
           const shoeBody = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), shoeMat);
           shoeBody.scale.set(0.052, shoeHeight * 0.58, 0.13);
           shoeBody.position.set(side * (hipRx * 0.53), shoeHeight * 0.5, 0.07);
@@ -824,6 +917,10 @@
           if (telemetry) telemetry.textContent = `Azimuth ${deg}° · Zoom ${zoomX}×`;
 
           if (threeCtx) {
+            if (mannequinDirty) {
+              mannequinDirty = false;
+              buildMannequinNow();
+            }
             const lookY = 0.84 * (appState.body.height / 174);
             const sinP = Math.sin(camCtrl.polar);
             threeCtx.camera.position.set(
@@ -879,7 +976,7 @@
         const hiW = Math.max(16, (b.hipWidth * 0.19) * scale * (0.55 + 0.45 * Math.abs(cosA)));
 
         // Bottom
-        ctx.fillStyle = appState.outfit.bottom.hex;
+        ctx.fillStyle = slotHex(`bottom`);
         ctx.beginPath();
         ctx.moveTo(-hiW, -hipPx);
         ctx.lineTo(hiW, -hipPx);
@@ -892,7 +989,7 @@
         ctx.fill();
 
         // Top
-        ctx.fillStyle = appState.outfit.top.hex;
+        ctx.fillStyle = slotHex(`top`);
         ctx.beginPath();
         ctx.moveTo(-shW, -hipPx - torsoPx);
         ctx.lineTo(shW, -hipPx - torsoPx);
@@ -1105,7 +1202,7 @@
         const shoulderW = 68 + (appState.body.shoulderWidth - 44) * 1.4;
 
         // Top garment shoulders & torso
-        ctx.fillStyle = appState.outfit.top.hex;
+        ctx.fillStyle = slotHex(`top`);
         ctx.beginPath();
         ctx.moveTo(cx - shoulderW, h);
         ctx.quadraticCurveTo(cx - shoulderW * 0.92, h * 0.60, cx - 22, h * 0.54);
@@ -1115,7 +1212,7 @@
         ctx.fill();
 
         // Collar / inner shirt detail
-        ctx.fillStyle = appState.outfit.bottom.hex;
+        ctx.fillStyle = slotHex(`bottom`);
         ctx.beginPath();
         ctx.moveTo(cx - 18, h * 0.55);
         ctx.lineTo(cx, h * 0.67);
@@ -1363,7 +1460,7 @@
           const shW = (b.shoulderWidth / 44) * 34 * distScale;
           const hipW = (b.hipWidth / 96) * 26 * distScale;
 
-          ctx.fillStyle = appState.outfit.bottom.hex;
+          ctx.fillStyle = slotHex(`bottom`);
           ctx.beginPath();
           ctx.moveTo(cx - hipW, baseY - legH);
           ctx.lineTo(cx + hipW, baseY - legH);
@@ -1375,7 +1472,7 @@
           ctx.closePath();
           ctx.fill();
 
-          ctx.fillStyle = appState.outfit.top.hex;
+          ctx.fillStyle = slotHex(`top`);
           ctx.beginPath();
           ctx.moveTo(cx - shW, baseY - legH - torsoH);
           ctx.lineTo(cx + shW, baseY - legH - torsoH);
@@ -1529,9 +1626,9 @@
           const shW = (b.shoulderWidth / 44) * 24;
           const hipW = (b.hipWidth / 96) * 19;
 
-          mCtx.fillStyle = appState.outfit.bottom.hex;
+          mCtx.fillStyle = slotHex(`bottom`);
           mCtx.fillRect(cx - hipW, baseY - legH, hipW * 2, legH - 10);
-          mCtx.fillStyle = appState.outfit.top.hex;
+          mCtx.fillStyle = slotHex(`top`);
           mCtx.beginPath();
           mCtx.moveTo(cx - shW, baseY - legH - torsoH);
           mCtx.lineTo(cx + shW, baseY - legH - torsoH);
@@ -1579,41 +1676,52 @@
         const torsoRatio = (b.torsoLength / (b.height * 0.62)).toFixed(2);
         const sizeSystemSelect = document.getElementById(`size-system-select`);
         if (sizeSystemSelect) sizeSystemSelect.value = SIZE_SYSTEMS[appState.sizeSystem] ? appState.sizeSystem : `uk`;
-        const topRec = currentFit(`top`).recommendation;
-        const botRec = currentFit(`bottom`).recommendation;
+        const topFit = currentFit(`top`);
+        const botFit = currentFit(`bottom`);
+        const sizeText = function (fit) { return fit ? sizeShort(fit.recommendation.size) : `—`; };
+        const confidenceText = function (label, fit) {
+          return fit ? `${label}: ${fit.recommendation.confidence.toLowerCase()}` : `${label}: nothing worn`;
+        };
 
-        setText(`kpi-match-score`, `${sc.overall}%`);
-        setText(`kpi-match-note`, sc.overall >= 88 ? `Strong harmony & cut balance` : `Adjustable pairing potential`);
-        setText(`kpi-size-profile`, `${sizeShort(topRec.size)} · ${sizeShort(botRec.size)}`);
-        setText(`kpi-ease-note`, `Top: ${topRec.confidence.toLowerCase()} · Bottom: ${botRec.confidence.toLowerCase()}`);
+        setText(`kpi-match-score`, sc ? `${sc.overall}%` : `—`);
+        setText(`kpi-match-note`, !sc ? `Wear at least two items` : sc.overall >= 88 ? `Strong harmony & cut balance` : `Adjustable pairing potential`);
+        setText(`kpi-size-profile`, `${sizeText(topFit)} · ${sizeText(botFit)}`);
+        setText(`kpi-ease-note`, topFit || botFit
+          ? `${confidenceText(`Top`, topFit)} · ${confidenceText(`Bottom`, botFit)}`
+          : `Wear a top or bottom to get a size`);
         setText(`kpi-torso-ratio`, torsoRatio);
         setText(`kpi-proportion-note`, Number(torsoRatio) > 0.51 ? `Longer torso proportion` : Number(torsoRatio) < 0.45 ? `Elongated leg proportion` : `Balanced vertical proportion`);
         setText(`kpi-bmi`, bmi);
         setText(`kpi-frame-note`, `${b.shoulderWidth} cm shoulders · ${b.waistGirth} cm waist`);
 
-        setText(`scorecard-badge`, `Overall: ${sc.overall}% Match`);
-        setText(`score-colour-val`, `${sc.colour.score}%`);
-        setText(`score-silhouette-val`, `${sc.silhouette.score}%`);
-        setText(`score-formality-val`, `${sc.formality.score}%`);
-        setText(`insight-colour`, sc.colour.note);
-        setText(`insight-silhouette`, sc.silhouette.note);
-        setText(`insight-formality`, sc.formality.note);
+        const scoreText = function (part) { return part && part.score !== null ? `${part.score}%` : `—`; };
+        const emptyNote = `Wear at least two items from the wardrobe for a style score.`;
+        setText(`scorecard-badge`, sc ? `Overall: ${sc.overall}% Match` : `Overall: —`);
+        setText(`score-colour-val`, scoreText(sc && sc.colour));
+        setText(`score-silhouette-val`, scoreText(sc && sc.silhouette));
+        setText(`score-formality-val`, scoreText(sc && sc.formality));
+        setText(`insight-colour`, sc ? sc.colour.note : emptyNote);
+        setText(`insight-silhouette`, sc ? sc.silhouette.note : emptyNote);
+        setText(`insight-formality`, sc ? sc.formality.note : emptyNote);
 
-        setMeter(`meter-colour`, sc.colour.score);
-        setMeter(`meter-silhouette`, sc.silhouette.score);
-        setMeter(`meter-formality`, sc.formality.score);
+        setMeter(`meter-colour`, sc ? sc.colour.score : null);
+        setMeter(`meter-silhouette`, sc ? sc.silhouette.score : null);
+        setMeter(`meter-formality`, sc ? sc.formality.score : null);
 
-        setText(
-          `verdict-text`,
-          `Your ${torsoRatio} torso-to-leg ratio pairs with ${appState.outfit.bottom.name.toLowerCase()} (${appState.outfit.bottom.cut} cut). ${sc.colour.note}`
-        );
+        const bottom = appState.outfit.bottom;
+        setText(`verdict-text`, !sc
+          ? `Pick items from the wardrobe to get a stylist verdict.`
+          : bottom
+            ? `Your ${torsoRatio} torso-to-leg ratio pairs with ${bottom.name.toLowerCase()} (${bottom.cut} cut). ${sc.colour.note}`
+            : `${sc.colour.note} ${sc.formality.note}`);
       }
 
+      // null = not scored yet (empty meter)
       function setMeter(id, val) {
         const el = document.getElementById(id);
         if (!el) return;
-        el.style.width = `${val}%`;
-        el.className = `meter-fill ${val >= 85 ? `good` : `warn`}`;
+        el.style.width = `${val === null ? 0 : val}%`;
+        el.className = `meter-fill ${val !== null && val >= 85 ? `good` : `warn`}`;
       }
 
       function setText(id, text) {
@@ -1633,8 +1741,12 @@
       function refreshFitMapPanel() {
         const grid = document.getElementById(`fit-zones-grid`);
         if (!grid) return;
-        grid.innerHTML = [`top`, `bottom`].map(function (cat) {
+        const anyFit = [`top`, `bottom`].some(function (c) { return currentFit(c); });
+        grid.innerHTML = !anyFit
+          ? `<p class="tile-subtitle fit-map-empty">Wear a top or bottom from the wardrobe to see how it fits.</p>`
+          : [`top`, `bottom`].map(function (cat) {
           const fit = currentFit(cat);
+          if (!fit) return ``;
           return fit.zones.map(function (z) {
             return `
               <div class="fit-zone-pill">
@@ -1648,7 +1760,9 @@
         const cat = appState.activeCategory;
         const fit = currentFit(cat);
         if (!fit) {
-          setText(`fit-size-advice`, `Shoes are not sized yet: that needs a foot measurement.`);
+          setText(`fit-size-advice`, !appState.outfit[cat]
+            ? (anyFit ? `Nothing worn in ${CATEGORY_PLURALS[cat]}.` : ``)
+            : `Shoes are not sized yet: that needs a foot measurement.`);
           return;
         }
         const lines = [`Showing ${CATEGORY_TITLES[cat].toLowerCase()} in size ${sizeShort(fit.size)}.`];
@@ -1667,29 +1781,74 @@
       }
 
       function refreshOutfitStudio() {
-        [`top`, `bottom`, `shoes`].forEach(function (cat) {
-          const item = appState.outfit[cat];
-          const sw = document.getElementById(`swatch-${cat}`);
-          const nm = document.getElementById(`name-${cat}`);
-          const btn = document.getElementById(`slot-btn-${cat}`);
-          if (sw) {
-            if (sessionUploads[cat] && sessionUploads[cat].dataUrl) {
-              sw.style.backgroundImage = `url(${sessionUploads[cat].dataUrl})`;
-              sw.style.backgroundColor = item.hex;
-            } else {
-              sw.style.backgroundImage = `none`;
-              sw.style.backgroundColor = item.hex;
-            }
-          }
-          if (nm) nm.textContent = item.name;
-          if (btn) btn.classList.toggle(`active`, appState.activeCategory === cat);
-        });
-
         const cat = appState.activeCategory;
-        const activeItem = appState.outfit[cat];
-        const catTitle = cat === `top` ? `Top` : cat === `bottom` ? `Bottom` : `Shoes`;
+        const worn = appState.outfit[cat];
+        const catTitle = CATEGORY_TITLES[cat];
         const upload = sessionUploads[cat];
-        setText(`upload-slot-heading`, `Upload a photo for ${catTitle}`);
+
+        // "Wearing now" strip: one slot per category, with a take-off button when something is worn.
+        const wearing = document.getElementById(`wearing-row`);
+        if (wearing) {
+          wearing.innerHTML = OUTFIT_CATEGORIES.map(function (c) {
+            const item = appState.outfit[c];
+            const photo = sessionUploads[c] && sessionUploads[c].dataUrl;
+            const name = item ? escapeHtml(item.name) : ``;
+            const swatch = item
+              ? `<span class="slot-swatch" style="background-color: ${item.hex};${photo ? ` background-image: url(${photo});` : ``}" aria-hidden="true"></span>`
+              : `<span class="slot-swatch slot-swatch-empty" aria-hidden="true"></span>`;
+            return `
+              <div class="wearing-slot${c === cat ? ` active` : ``}">
+                <button type="button" class="wearing-slot-main" onclick="selectGarmentCategory('${c}')"
+                  aria-label="${CATEGORY_TITLES[c]}: ${item ? name : `nothing worn`}. Show ${CATEGORY_PLURALS[c]}.">
+                  <span class="slot-cat">${CATEGORY_TITLES[c]}</span>
+                  <span class="wearing-slot-item">${swatch}<span class="slot-name">${item ? name : `Nothing`}</span></span>
+                </button>
+                ${item ? `<button type="button" class="wearing-slot-remove" onclick="takeOffItem('${c}')" aria-label="Take off ${name}" title="Take off">×</button>` : ``}
+              </div>`;
+          }).join(``);
+        }
+        const undressAll = document.getElementById(`undress-all-btn`);
+        if (undressAll) undressAll.disabled = wornItems().length === 0;
+
+        OUTFIT_CATEGORIES.forEach(function (c) {
+          const tab = document.getElementById(`wardrobe-tab-${c}`);
+          if (tab) {
+            tab.setAttribute(`aria-selected`, String(c === cat));
+            tab.classList.toggle(`active`, c === cat);
+            tab.tabIndex = c === cat ? 0 : -1;
+          }
+          setText(`wardrobe-count-${c}`, appState.outfit[c] ? `· 1 worn` : ``);
+        });
+        const panel = document.getElementById(`wardrobe-panel`);
+        if (panel) panel.setAttribute(`aria-labelledby`, `wardrobe-tab-${cat}`);
+
+        const wGrid = document.getElementById(`wardrobe-grid`);
+        if (wGrid) {
+          wGrid.innerHTML = WARDROBE[cat].map(function (wItem) {
+            const isWorn = Boolean(worn && worn.id === wItem.id);
+            return `
+              <button type="button" class="wardrobe-card${isWorn ? ` selected` : ``}" aria-pressed="${isWorn}"
+                data-category="${cat}" data-item-id="${wItem.id}" onclick="selectWardrobeItem('${cat}', '${wItem.id}')"
+                title="${isWorn ? `Take off` : `Wear`} ${wItem.name}">
+                <span class="slot-swatch" style="background-color: ${wItem.hex};" aria-hidden="true"></span>
+                <span class="wardrobe-card-name">${wItem.name}</span>
+                ${isWorn ? `<span class="wardrobe-card-badge">Wearing</span>` : ``}
+              </button>
+            `;
+          }).join(``);
+        }
+
+        // Settings apply to the item worn in this category; with nothing worn, show a pointer to the grid.
+        const settings = document.getElementById(`worn-item-settings`);
+        const empty = document.getElementById(`wardrobe-empty`);
+        if (settings) settings.hidden = !worn;
+        if (empty) {
+          empty.hidden = Boolean(worn);
+          empty.textContent = `Nothing worn in ${CATEGORY_PLURALS[cat]}. Pick one above to wear it.`;
+        }
+        if (!worn) return;
+        setText(`worn-item-heading`, `Wearing: ${worn.name}`);
+        setText(`upload-slot-heading`, `Put a photo on this ${catTitle.toLowerCase()}`);
 
         const thumbBox = document.getElementById(`upload-thumb-box`);
         if (thumbBox) {
@@ -1697,7 +1856,7 @@
             thumbBox.innerHTML = `<img src="${upload.dataUrl}" alt="Uploaded ${catTitle} garment preview">`;
             setText(`upload-status-text`, `Adjust photo size and position below. This is a visual preview, not a fit measurement.`);
           } else {
-            thumbBox.innerHTML = `<span class="slot-swatch" style="background-color: ${activeItem.hex}; width: 28px; height: 28px;"></span>`;
+            thumbBox.innerHTML = `<span class="slot-swatch" style="background-color: ${worn.hex}; width: 28px; height: 28px;"></span>`;
             setText(`upload-status-text`, `Use a front-view transparent PNG for the cleanest preview. The photo does not measure fit.`);
           }
         }
@@ -1718,8 +1877,8 @@
 
         const cutSel = document.getElementById(`garment-cut-select`);
         const formSel = document.getElementById(`garment-formality-select`);
-        if (cutSel) cutSel.value = activeItem.cut;
-        if (formSel) formSel.value = activeItem.formality;
+        if (cutSel) cutSel.value = worn.cut;
+        if (formSel) formSel.value = worn.formality;
 
         const fit = currentFit(cat);
         const chipRow = document.getElementById(`size-chip-row`);
@@ -1747,19 +1906,6 @@
             : `${CATEGORY_TITLES[cat]} sizes use the standard chart. Import a brand chart (JSON) to use its measurements.`);
         const brandReset = document.getElementById(`brand-chart-reset`);
         if (brandReset) brandReset.hidden = !brand;
-
-        const wGrid = document.getElementById(`wardrobe-grid`);
-        if (wGrid) {
-          wGrid.innerHTML = WARDROBE[cat].map(function (wItem) {
-            const isSel = activeItem.id === wItem.id;
-            return `
-              <button type="button" class="wardrobe-card ${isSel ? `selected` : ``}" onclick="selectWardrobeItem('${cat}', '${wItem.id}')">
-                <span class="slot-swatch" style="background-color: ${wItem.hex};"></span>
-                <span style="font-size: 0.8125rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${wItem.name}</span>
-              </button>
-            `;
-          }).join(``);
-        }
       }
 
       function refreshWebcamUi() {
@@ -2116,6 +2262,54 @@
         refreshFitMapPanel();
       };
 
+      const MANNEQUIN_OPTIONS = {
+        bodyType: [`female`, `neutral`, `male`],
+        hair: [`bob`, `short`, `ponytail`, `none`]
+      };
+      const SKIN_TONE_COUNT = 8;
+
+      function refreshMannequinControls() {
+        const m = appState.mannequin;
+        document.querySelectorAll(`[data-body-type]`).forEach(function (btn) {
+          const on = btn.dataset.bodyType === m.bodyType;
+          btn.classList.toggle(`active`, on);
+          btn.setAttribute(`aria-pressed`, String(on));
+        });
+        document.querySelectorAll(`[data-hair]`).forEach(function (btn) {
+          const on = btn.dataset.hair === m.hair;
+          btn.classList.toggle(`active`, on);
+          btn.setAttribute(`aria-pressed`, String(on));
+        });
+        const row = document.getElementById(`skin-tone-row`);
+        if (row) {
+          const tones = window.beYouMannequin ? window.beYouMannequin.SKIN_TONES : [];
+          row.innerHTML = tones.map(function (hex, i) {
+            const on = i === m.skinTone;
+            const label = `Skin tone ${i + 1} of ${tones.length}${i === 0 ? `, lightest` : i === tones.length - 1 ? `, deepest` : ``}`;
+            return `<button type="button" class="skin-tone-swatch${on ? ` active` : ``}" style="background-color: ${hex};" aria-pressed="${on}" aria-label="${label}" title="${label}" onclick="setSkinTone(${i})"></button>`;
+          }).join(``);
+        }
+      }
+
+      function setMannequinOption(key, value) {
+        appState.mannequin[key] = value;
+        refreshMannequinControls();
+        rebuild3DMannequin();
+        schedulePersist();
+      }
+
+      window.setBodyType = function setBodyType(type) {
+        if (MANNEQUIN_OPTIONS.bodyType.includes(type)) setMannequinOption(`bodyType`, type);
+      };
+
+      window.setHairStyle = function setHairStyle(style) {
+        if (MANNEQUIN_OPTIONS.hair.includes(style)) setMannequinOption(`hair`, style);
+      };
+
+      window.setSkinTone = function setSkinTone(index) {
+        if (Number.isInteger(index) && index >= 0 && index < SKIN_TONE_COUNT) setMannequinOption(`skinTone`, index);
+      };
+
       window.setGarmentSize = function setGarmentSize(size) {
         const cat = appState.activeCategory;
         if (cat === `shoes` || (size !== `auto` && !sizing.SIZES.includes(size))) return;
@@ -2156,22 +2350,89 @@
         refreshAllViews();
       };
 
+      // Wear an item, or take it off if it is already worn.
       window.selectWardrobeItem = function selectWardrobeItem(cat, id) {
-        const found = WARDROBE[cat].find(function (w) { return w.id === id; });
+        const found = WARDROBE[cat] && WARDROBE[cat].find(function (w) { return w.id === id; });
         if (!found) return;
+        const alreadyWorn = appState.outfit[cat] && appState.outfit[cat].id === id;
+        wardrobePreview = null;
         clearSessionUpload(cat);
-        appState.outfit[cat] = Object.assign({}, found);
+        appState.outfit[cat] = alreadyWorn ? null : Object.assign({}, found);
+        appState.activeCategory = cat;
         refreshAllViews();
         schedulePersist();
       };
 
+      window.takeOffItem = function takeOffItem(cat) {
+        if (!OUTFIT_CATEGORIES.includes(cat) || !appState.outfit[cat]) return;
+        clearSessionUpload(cat);
+        appState.outfit[cat] = null;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      window.takeEverythingOff = function takeEverythingOff() {
+        OUTFIT_CATEGORIES.forEach(function (cat) {
+          clearSessionUpload(cat);
+          appState.outfit[cat] = null;
+        });
+        wardrobePreview = null;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      // Hover/focus preview: shows a wardrobe item on the mannequin without wearing it.
+      function setWardrobePreview(cat, id) {
+        const found = cat && WARDROBE[cat] && WARDROBE[cat].find(function (w) { return w.id === id; });
+        const next = found && !(appState.outfit[cat] && appState.outfit[cat].id === id) ? { cat: cat, item: found } : null;
+        if ((next && wardrobePreview && next.item.id === wardrobePreview.item.id) || (!next && !wardrobePreview)) return;
+        wardrobePreview = next;
+        rebuild3DMannequin();
+      }
+
+      function bindWardrobePreview() {
+        const grid = document.getElementById(`wardrobe-grid`);
+        if (!grid) return;
+        const cardOf = function (target) { return target && target.closest ? target.closest(`.wardrobe-card`) : null; };
+        grid.addEventListener(`pointerover`, function (e) {
+          if (e.pointerType !== `mouse`) return; // touch: the tap itself wears the item
+          const card = cardOf(e.target);
+          if (card) setWardrobePreview(card.dataset.category, card.dataset.itemId);
+        });
+        grid.addEventListener(`pointerleave`, function () { setWardrobePreview(null); });
+        grid.addEventListener(`focusin`, function (e) {
+          const card = cardOf(e.target);
+          if (card && card.matches(`:focus-visible`)) setWardrobePreview(card.dataset.category, card.dataset.itemId);
+        });
+        grid.addEventListener(`focusout`, function (e) {
+          if (!grid.contains(e.relatedTarget)) setWardrobePreview(null);
+        });
+
+        // Arrow keys move between the Tops / Bottoms / Shoes tabs.
+        const tablist = document.querySelector(`.wardrobe-tabs`);
+        if (tablist) {
+          tablist.addEventListener(`keydown`, function (e) {
+            const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            const next = OUTFIT_CATEGORIES[(OUTFIT_CATEGORIES.indexOf(appState.activeCategory) + step + 3) % 3];
+            window.selectGarmentCategory(next);
+            const tab = document.getElementById(`wardrobe-tab-${next}`);
+            if (tab) tab.focus();
+          });
+        }
+      }
+
       window.updateActiveGarmentProp = function updateActiveGarmentProp(prop, val) {
-        appState.outfit[appState.activeCategory][prop] = val;
+        const worn = appState.outfit[appState.activeCategory];
+        if (!worn) return;
+        worn[prop] = val;
         refreshAllViews();
         schedulePersist();
       };
 
       window.triggerGarmentFilePicker = function triggerGarmentFilePicker() {
+        if (!appState.outfit[appState.activeCategory]) return;
         const input = document.getElementById(`garment-file-input`);
         if (input) input.click();
       };
@@ -2481,11 +2742,17 @@
           return;
         }
         const cat = appState.activeCategory;
+        if (!appState.outfit[cat]) {
+          setText(`upload-status-text`, `Wear an item first, then put a photo on it.`);
+          input.value = ``;
+          return;
+        }
         const reader = new FileReader();
         reader.onload = function (loadEvt) {
           const dataUrl = loadEvt.target.result;
           const img = new Image();
           img.onload = function () {
+            if (!appState.outfit[cat]) return; // taken off while the photo was loading
             try {
               const c = document.createElement(`canvas`);
               c.width = 24;
@@ -2518,7 +2785,7 @@
               Object.assign(upload, createUploadTextureSet(upload, cat));
               clearSessionUpload(cat);
               sessionUploads[cat] = upload;
-              appState.outfit[cat].id = `custom-${cat}`;
+              // The photo goes on the worn item; its id stays so the wardrobe still shows it as worn.
               appState.outfit[cat].name = file.name.replace(/\.[^.]+$/, ``).slice(0, 28).trim() || `Custom garment`;
               appState.outfit[cat].hex = hex;
 
@@ -2987,6 +3254,12 @@
             if (saved.body) appState.body = Object.assign({}, BODY_DEFAULTS, saved.body);
             if (saved.outfit) appState.outfit = Object.assign({}, appState.outfit, saved.outfit);
             if (Object.prototype.hasOwnProperty.call(SIZE_SYSTEMS, saved.sizeSystem)) appState.sizeSystem = saved.sizeSystem;
+            if (saved.mannequin) {
+              const m = saved.mannequin;
+              if (MANNEQUIN_OPTIONS.bodyType.includes(m.bodyType)) appState.mannequin.bodyType = m.bodyType;
+              if (MANNEQUIN_OPTIONS.hair.includes(m.hair)) appState.mannequin.hair = m.hair;
+              if (Number.isInteger(m.skinTone) && m.skinTone >= 0 && m.skinTone < SKIN_TONE_COUNT) appState.mannequin.skinTone = m.skinTone;
+            }
             if (saved.sizes) {
               Object.keys(appState.sizes).forEach(function (cat) {
                 const size = saved.sizes[cat];
@@ -3061,6 +3334,7 @@
         });
 
         applyTheme();
+        refreshMannequinControls();
         init3DViewport();
         refreshAllViews();
         refreshWebcamUi();

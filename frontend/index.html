@@ -12,7 +12,21 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <script src="https://unpkg.com/lucide@1.43.0/dist/umd/lucide.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <!-- Module scripts run in document order with the deferred app scripts below, so app.js sees THREE. -->
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    window.THREE = THREE;
+    window.GLTFLoader = GLTFLoader;
+  </script>
   <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.1.0/model-viewer.min.js"></script>
 
   <link rel="stylesheet" href="/styles.css">
@@ -118,6 +132,8 @@
               </div>
             </div>
 
+            <div class="mannequin-loading" id="mannequin-loading" role="status" aria-live="polite" hidden>Loading mannequin…</div>
+
             <div class="viewport-hud-bottom">
               <div class="camera-angle-bar" role="group" aria-label="Quick camera angles">
                 <button type="button" class="btn-chip active" id="cam-btn-front" onclick="setCameraPreset('front')">Front</button>
@@ -189,6 +205,32 @@
               <button type="button" class="btn-chip" onclick="applyBodyPreset('tall')">Tall &amp; Broad</button>
             </div>
 
+            <div class="mannequin-options">
+              <div class="option-row">
+                <span class="option-label" id="body-type-label">Body</span>
+                <div class="preset-row" id="body-type-row" role="group" aria-labelledby="body-type-label">
+                  <button type="button" class="btn-chip" data-body-type="female" aria-pressed="true" onclick="setBodyType('female')">Female</button>
+                  <button type="button" class="btn-chip" data-body-type="neutral" aria-pressed="false" onclick="setBodyType('neutral')">Neutral</button>
+                  <button type="button" class="btn-chip" data-body-type="male" aria-pressed="false" onclick="setBodyType('male')">Male</button>
+                </div>
+              </div>
+              <div class="option-row">
+                <span class="option-label" id="skin-tone-label">Skin tone</span>
+                <div class="skin-tone-row" id="skin-tone-row" role="group" aria-labelledby="skin-tone-label">
+                  <!-- Populated dynamically -->
+                </div>
+              </div>
+              <div class="option-row">
+                <span class="option-label" id="hair-label">Hair</span>
+                <div class="preset-row" id="hair-row" role="group" aria-labelledby="hair-label">
+                  <button type="button" class="btn-chip" data-hair="bob" aria-pressed="true" onclick="setHairStyle('bob')">Bob</button>
+                  <button type="button" class="btn-chip" data-hair="short" aria-pressed="false" onclick="setHairStyle('short')">Short</button>
+                  <button type="button" class="btn-chip" data-hair="ponytail" aria-pressed="false" onclick="setHairStyle('ponytail')">Ponytail</button>
+                  <button type="button" class="btn-chip" data-hair="none" aria-pressed="false" onclick="setHairStyle('none')">None</button>
+                </div>
+              </div>
+            </div>
+
             <div class="sliders-grid">
               <div class="slider-field">
                 <div class="slider-label-row">
@@ -258,94 +300,129 @@
             </div>
           </div>
 
-          <!-- Garment Photo Upload Studio & Multi-Item Outfit Pairing -->
-          <div class="tile">
+          <!-- Wardrobe: what the mannequin wears -->
+          <div class="tile wardrobe-tile">
             <div class="tile-header">
               <div>
-                <h2 class="tile-title">Garment upload &amp; outfit pairing</h2>
-                <p class="tile-subtitle">Upload a front-view garment image for a 3D visual preview. Fit is not measured from the photo.</p>
+                <h2 class="tile-title">Wardrobe</h2>
+                <p class="tile-subtitle">Pick what the mannequin wears. Click a worn item again to take it off.</p>
               </div>
+              <button type="button" class="link-more" id="undress-all-btn" onclick="takeEverythingOff()">Take everything off</button>
             </div>
 
-            <!-- 3-Slot Active Outfit Summary -->
-            <div class="outfit-summary-row" role="group" aria-label="Active outfit categories">
-              <button type="button" class="outfit-slot-btn active" id="slot-btn-top" onclick="selectGarmentCategory('top')">
-                <div class="slot-swatch-row">
-                  <span class="slot-cat">Top</span>
-                  <span class="slot-swatch" id="swatch-top"></span>
-                </div>
-                <span class="slot-name" id="name-top">Structured Wool Blazer</span>
-              </button>
-              <button type="button" class="outfit-slot-btn" id="slot-btn-bottom" onclick="selectGarmentCategory('bottom')">
-                <div class="slot-swatch-row">
-                  <span class="slot-cat">Bottom</span>
-                  <span class="slot-swatch" id="swatch-bottom"></span>
-                </div>
-                <span class="slot-name" id="name-bottom">Wide-Leg Pleated Trousers</span>
-              </button>
-              <button type="button" class="outfit-slot-btn" id="slot-btn-shoes" onclick="selectGarmentCategory('shoes')">
-                <div class="slot-swatch-row">
-                  <span class="slot-cat">Shoes</span>
-                  <span class="slot-swatch" id="swatch-shoes"></span>
-                </div>
-                <span class="slot-name" id="name-shoes">Suede Penny Loafers</span>
-              </button>
+            <div class="wearing-row" id="wearing-row" role="group" aria-label="Wearing now">
+              <!-- Populated dynamically -->
             </div>
 
-            <!-- Photo Upload Studio for Selected Slot -->
-            <div class="upload-box">
-              <div class="upload-preview-wrap">
-                <div class="upload-thumb" id="upload-thumb-box">
-                  <i data-lucide="image-plus" aria-hidden="true"></i>
+            <div class="wardrobe-tabs" role="tablist" aria-label="Wardrobe categories">
+              <button type="button" class="wardrobe-tab" role="tab" id="wardrobe-tab-top" data-category="top" aria-controls="wardrobe-panel" onclick="selectGarmentCategory('top')">Tops <span class="wardrobe-tab-count" id="wardrobe-count-top"></span></button>
+              <button type="button" class="wardrobe-tab" role="tab" id="wardrobe-tab-bottom" data-category="bottom" aria-controls="wardrobe-panel" onclick="selectGarmentCategory('bottom')">Bottoms <span class="wardrobe-tab-count" id="wardrobe-count-bottom"></span></button>
+              <button type="button" class="wardrobe-tab" role="tab" id="wardrobe-tab-shoes" data-category="shoes" aria-controls="wardrobe-panel" onclick="selectGarmentCategory('shoes')">Shoes <span class="wardrobe-tab-count" id="wardrobe-count-shoes"></span></button>
+            </div>
+
+            <div class="wardrobe-panel" id="wardrobe-panel" role="tabpanel" aria-labelledby="wardrobe-tab-top">
+              <div class="wardrobe-grid" id="wardrobe-grid">
+                <!-- Populated dynamically -->
+              </div>
+
+              <p class="wardrobe-empty" id="wardrobe-empty" hidden></p>
+
+              <!-- Settings for the item worn in this category -->
+              <div class="worn-item-settings" id="worn-item-settings">
+                <h3 class="worn-item-heading" id="worn-item-heading"></h3>
+              <div class="garment-props-row">
+                <div class="field-group">
+                  <label for="garment-cut-select">Silhouette cut</label>
+                  <select id="garment-cut-select" class="select-input" onchange="updateActiveGarmentProp('cut', this.value)">
+                    <option value="slim">Slim / Fitted</option>
+                    <option value="tailored">Tailored</option>
+                    <option value="relaxed">Relaxed</option>
+                    <option value="oversized">Oversized / Wide</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="garment-formality-select">Formality level</label>
+                  <select id="garment-formality-select" class="select-input" onchange="updateActiveGarmentProp('formality', this.value)">
+                    <option value="casual">Casual</option>
+                    <option value="smart-casual">Smart Casual</option>
+                    <option value="formal">Formal</option>
+                    <option value="active">Active / Athleisure</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="size-picker">
+                <span class="size-picker-label" id="size-picker-label">Size</span>
+                <div class="preset-row size-chip-row" id="size-chip-row" role="group" aria-labelledby="size-picker-label">
+                  <!-- Populated dynamically -->
+                </div>
+                <p class="tile-subtitle" id="size-chip-note"></p>
+                <div class="brand-chart-import">
+                  <label for="brand-chart-input">Import a brand size chart (.json)</label>
+                  <input type="file" id="brand-chart-input" accept=".json,application/json" onchange="handleBrandChartImport(event)">
+                  <p class="tile-subtitle" id="brand-chart-status" role="status" aria-live="polite"></p>
+                  <button type="button" class="link-more" id="brand-chart-reset" onclick="resetBrandChart()" hidden>Use the standard chart</button>
+                </div>
+              </div>
+
+              <div class="upload-box">
+                <div class="upload-preview-wrap">
+                  <div class="upload-thumb" id="upload-thumb-box">
+                    <i data-lucide="image-plus" aria-hidden="true"></i>
+                  </div>
+                  <div>
+                    <strong id="upload-slot-heading">Upload a photo for Top</strong>
+                    <p class="tile-subtitle" id="upload-status-text">Use a front-view transparent PNG for the cleanest preview. The photo does not measure fit.</p>
+                  </div>
                 </div>
                 <div>
-                  <strong id="upload-slot-heading">Upload a photo for Top</strong>
-                  <p class="tile-subtitle" id="upload-status-text">Use a front-view transparent PNG for the cleanest preview. The photo does not measure fit.</p>
+                  <input type="file" id="garment-file-input" class="hidden-file-input" accept="image/*" onchange="handleGarmentUpload(event)">
+                  <button type="button" class="btn-secondary" onclick="triggerGarmentFilePicker()">
+                    <i data-lucide="upload" aria-hidden="true"></i>
+                    <span>Upload photo</span>
+                  </button>
+                </div>
+                <div class="garment-photo-alignment" id="garment-photo-alignment" hidden>
+                  <div class="slider-field">
+                    <div class="slider-label-row">
+                      <label for="garment-photo-scale">Photo size</label>
+                      <output id="garment-photo-scale-value">100%</output>
+                    </div>
+                    <input type="range" id="garment-photo-scale" min="0.6" max="1.6" step="0.01" value="1"
+                      oninput="updateGarmentPhotoAlignmentLabel('scale', this.value)"
+                      onchange="updateGarmentPhotoAlignment('scale', this.value)">
+                  </div>
+                  <div class="slider-field">
+                    <div class="slider-label-row">
+                      <label for="garment-photo-horizontal">Left / right</label>
+                      <output id="garment-photo-horizontal-value">0%</output>
+                    </div>
+                    <input type="range" id="garment-photo-horizontal" min="-0.25" max="0.25" step="0.01" value="0"
+                      oninput="updateGarmentPhotoAlignmentLabel('offsetX', this.value)"
+                      onchange="updateGarmentPhotoAlignment('offsetX', this.value)">
+                  </div>
+                  <div class="slider-field">
+                    <div class="slider-label-row">
+                      <label for="garment-photo-vertical">Up / down</label>
+                      <output id="garment-photo-vertical-value">0%</output>
+                    </div>
+                    <input type="range" id="garment-photo-vertical" min="-0.25" max="0.25" step="0.01" value="0"
+                      oninput="updateGarmentPhotoAlignmentLabel('offsetY', this.value)"
+                      onchange="updateGarmentPhotoAlignment('offsetY', this.value)">
+                  </div>
                 </div>
               </div>
-              <div>
-                <input type="file" id="garment-file-input" class="hidden-file-input" accept="image/*" onchange="handleGarmentUpload(event)">
-                <button type="button" class="btn-secondary" onclick="triggerGarmentFilePicker()">
-                  <i data-lucide="upload" aria-hidden="true"></i>
-                  <span>Upload photo</span>
-                </button>
-              </div>
-              <div class="garment-photo-alignment" id="garment-photo-alignment" hidden>
-                <div class="slider-field">
-                  <div class="slider-label-row">
-                    <label for="garment-photo-scale">Photo size</label>
-                    <output id="garment-photo-scale-value">100%</output>
-                  </div>
-                  <input type="range" id="garment-photo-scale" min="0.6" max="1.6" step="0.01" value="1"
-                    oninput="updateGarmentPhotoAlignmentLabel('scale', this.value)"
-                    onchange="updateGarmentPhotoAlignment('scale', this.value)">
-                </div>
-                <div class="slider-field">
-                  <div class="slider-label-row">
-                    <label for="garment-photo-horizontal">Left / right</label>
-                    <output id="garment-photo-horizontal-value">0%</output>
-                  </div>
-                  <input type="range" id="garment-photo-horizontal" min="-0.25" max="0.25" step="0.01" value="0"
-                    oninput="updateGarmentPhotoAlignmentLabel('offsetX', this.value)"
-                    onchange="updateGarmentPhotoAlignment('offsetX', this.value)">
-                </div>
-                <div class="slider-field">
-                  <div class="slider-label-row">
-                    <label for="garment-photo-vertical">Up / down</label>
-                    <output id="garment-photo-vertical-value">0%</output>
-                  </div>
-                  <input type="range" id="garment-photo-vertical" min="-0.25" max="0.25" step="0.01" value="0"
-                    oninput="updateGarmentPhotoAlignmentLabel('offsetY', this.value)"
-                    onchange="updateGarmentPhotoAlignment('offsetY', this.value)">
-                </div>
               </div>
             </div>
+          </div>
 
-            <section class="ai-garment-panel" aria-labelledby="ai-garment-heading">
-              <div>
-                <h3 class="tile-title" id="ai-garment-heading">AI 3D garment preview</h3>
-                <p class="tile-subtitle">Create a rotatable model from front and side views. This reconstructs the item; it does not fit or simulate it on the mannequin.</p>
-              </div>
+          <!-- Advanced: AI 3D garment preview (kept out of the wardrobe) -->
+          <details class="tile advanced-tile">
+            <summary class="advanced-summary">
+              <span class="tile-title">Advanced: AI 3D garment preview</span>
+              <span class="tile-subtitle">Create a rotatable model from front and side photos (Tripo3D, paid), or view a .glb file. It is not fitted on the mannequin.</span>
+            </summary>
+            <section class="ai-garment-panel" aria-label="AI 3D garment preview">
               <div class="garment-view-inputs">
                 <label for="ai-garment-front">Front (required)
                   <input type="file" id="ai-garment-front" accept="image/png,image/jpeg" onchange="updateTripoGenerateAvailability()">
@@ -381,49 +458,7 @@
                 Open generated 3D model
               </a>
             </section>
-
-            <!-- Curated Studio Wardrobe Picker for Selected Category -->
-            <div class="wardrobe-grid" id="wardrobe-grid">
-              <!-- Populated dynamically -->
-            </div>
-
-            <!-- Cut & Formality Tuning for Selected Item -->
-            <div class="garment-props-row">
-              <div class="field-group">
-                <label for="garment-cut-select">Silhouette cut</label>
-                <select id="garment-cut-select" class="select-input" onchange="updateActiveGarmentProp('cut', this.value)">
-                  <option value="slim">Slim / Fitted</option>
-                  <option value="tailored">Tailored</option>
-                  <option value="relaxed">Relaxed</option>
-                  <option value="oversized">Oversized / Wide</option>
-                </select>
-              </div>
-              <div class="field-group">
-                <label for="garment-formality-select">Formality level</label>
-                <select id="garment-formality-select" class="select-input" onchange="updateActiveGarmentProp('formality', this.value)">
-                  <option value="casual">Casual</option>
-                  <option value="smart-casual">Smart Casual</option>
-                  <option value="formal">Formal</option>
-                  <option value="active">Active / Athleisure</option>
-                </select>
-              </div>
-            </div>
-
-            <!-- Size picker & brand size chart for the selected item -->
-            <div class="size-picker">
-              <span class="size-picker-label" id="size-picker-label">Size</span>
-              <div class="preset-row size-chip-row" id="size-chip-row" role="group" aria-labelledby="size-picker-label">
-                <!-- Populated dynamically -->
-              </div>
-              <p class="tile-subtitle" id="size-chip-note"></p>
-              <div class="brand-chart-import">
-                <label for="brand-chart-input">Import a brand size chart (.json)</label>
-                <input type="file" id="brand-chart-input" accept=".json,application/json" onchange="handleBrandChartImport(event)">
-                <p class="tile-subtitle" id="brand-chart-status" role="status" aria-live="polite"></p>
-                <button type="button" class="link-more" id="brand-chart-reset" onclick="resetBrandChart()" hidden>Use the standard chart</button>
-              </div>
-            </div>
-          </div>
+          </details>
           </div>
           <div class="fit-map-panel">
             <div class="fit-map-header">
@@ -792,6 +827,7 @@
 
   <script src="/api.js" defer></script>
   <script src="/sizing.js" defer></script>
+  <script src="/mannequin.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
