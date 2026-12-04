@@ -20,7 +20,7 @@ This version is intended for one local user and does not include accounts or mul
 Set `TRIPO_API_KEY` in the backend environment before starting BeYou to enable hosted multiview generation. On Windows PowerShell:
 
 ```powershell
-$env:TRIPO_API_KEY = "tsk_iFdxahlubB7yZGZWfBN_Dwd0dl-yHwMF99p-g1w2CFU"
+$env:TRIPO_API_KEY = "ask jedrik"
 npm start
 ```
 
