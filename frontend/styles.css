@@ -262,15 +262,16 @@
     }
 
     .brand-mark {
-      width: 36px;
-      height: 36px;
+      width: 72px;
+      height: 50px;
       border-radius: var(--rounded-md);
-      background-color: var(--primary);
-      color: var(--on-primary);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      object-fit: contain;
+      display: block;
       flex-shrink: 0;
+    }
+
+    [data-theme="dark"] .brand-mark {
+      filter: invert(1);
     }
 
     .brand-title {
