@@ -266,7 +266,7 @@
     function torsoEnvelope(yFrom, yTo, drapeFrom, drapeSlope) {
       const BIN = 0.01, SECTORS = 72;
       if (!(yTo > yFrom)) return null;
-      const bins = Math.ceil((yTo - yFrom) / BIN) + 1;
+      const bins = Math.floor((yTo - yFrom) / BIN) + 1;
       const pts = Array.from({ length: bins }, () => []);
       for (let i = 0; i < vertexCount; i++) {
         const reg = regions[i];
@@ -276,7 +276,15 @@
         pts[Math.round((yy - yFrom) / BIN)].push([deformed[i * 3], deformed[i * 3 + 2]]);
       }
       const hulls = pts.map(convexHull);
-      if (hulls.some((h) => h.length < 3)) return null;
+      // A sparse slice borrows the outline of the nearest slice below it (or above, at the bottom).
+      for (let b = 0; b < bins; b++) {
+        if (hulls[b].length >= 3) continue;
+        let k = b - 1;
+        while (k >= 0 && hulls[k].length < 3) k--;
+        if (k < 0) { k = b + 1; while (k < bins && hulls[k].length < 3) k++; }
+        if (k < 0 || k >= bins) return null;
+        hulls[b] = hulls[k];
+      }
 
       // Body axis: x = 0 (the body is symmetric), z = slice centre smoothed over ±3 cm so it never jumps.
       const rawZ = hulls.map((h) => h.reduce((s, p) => s + p[1], 0) / h.length);
@@ -299,32 +307,38 @@
           for (let s = 0; s < SECTORS; s++) radii[b][s] = Math.max(radii[b][s], radii[b + 1][s] - step);
         }
       }
-      // Smooth over ±2 slices and ±1 sector, keeping the larger of smoothed and original so fabric never cuts in.
-      radii = radii.map((r, b) => {
+      // Closing filter over ±3 slices and ±2 sectors: spread outward (max), then average over the same window.
+      // Small bumps become a smooth shape, and the result is never inside the body (every window holds a max
+      // taken over a window that contains the centre).
+      const filter = (src, reduce) => src.map((_, b) => {
         const out = new Float32Array(SECTORS);
         for (let s = 0; s < SECTORS; s++) {
-          let sum = 0, n = 0;
-          for (let k = Math.max(0, b - 2); k <= Math.min(bins - 1, b + 2); k++) {
-            for (let d = -1; d <= 1; d++) { sum += radii[k][(s + d + SECTORS) % SECTORS]; n++; }
+          let acc = 0, n = 0;
+          for (let k = Math.max(0, b - 3); k <= Math.min(bins - 1, b + 3); k++) {
+            for (let d = -2; d <= 2; d++) {
+              const v = src[k][(s + d + SECTORS) % SECTORS];
+              acc = reduce === 'max' ? Math.max(acc, v) : acc + v;
+              n++;
+            }
           }
-          out[s] = Math.max(r[s], sum / n);
+          out[s] = reduce === 'max' ? acc : acc / n;
         }
         return out;
       });
+      radii = filter(filter(radii, 'max'), 'mean');
 
       const radiusAt = (b, a) => {
         const s0 = Math.floor(a) % SECTORS, s1 = (s0 + 1) % SECTORS, f = a - Math.floor(a);
         return radii[b][s0] * (1 - f) + radii[b][s1] * f;
       };
       return {
-        // Position of vertex i pushed out to the envelope plus `room` (model units), or null outside it.
-        place(i, room) {
-          const yy = deformed[i * 3 + 1];
+        // Point (px, yy, pz) pushed out to the envelope plus `room` (model units), or null outside it.
+        place(px, yy, pz, room) {
           const fb = (yy - yFrom) / BIN;
           if (fb < 0 || fb > bins - 1) return null;
           const b0 = Math.floor(fb), b1 = Math.min(bins - 1, b0 + 1), fy = fb - b0;
           const cz = centreZ[b0] * (1 - fy) + centreZ[b1] * fy;
-          const dx = deformed[i * 3], dz = deformed[i * 3 + 2] - cz;
+          const dx = px, dz = pz - cz;
           const r = Math.hypot(dx, dz);
           if (r < 1e-6) return null;
           const a = ((Math.atan2(dz, dx) / (Math.PI * 2)) + 1) % 1 * SECTORS;
@@ -336,11 +350,15 @@
     }
 
     /**
-     * Garment grown from the body: keeps triangles whose three vertices pass `select`,
-     * pushes each vertex out by `roomCm(i)` (to the tape-measure envelope where one is given,
-     * otherwise along the body normal) and colours it by `colorOf(i)`.
+     * Garment grown from the body: keeps triangles whose three vertices pass `select` and that reach into
+     * `yRange` ([low, high]); vertices past the range are clamped onto it, so hems and necklines are straight.
+     * Each vertex is pushed out by `roomCm(i)` (to the tape-measure envelope where one is given, otherwise
+     * along the body normal) and coloured by `colorOf(i)`.
      */
-    function surfaceGarment(select, roomCm, colorOf, material, envelope) {
+    function surfaceGarment(select, roomCm, colorOf, material, envelope, yRange) {
+      const lo = yRange ? yRange[0] : -Infinity, hi = yRange ? yRange[1] : Infinity;
+      // Sleeves end by arm length, not height, so arm vertices are never cut or clamped.
+      const inRange = (i) => isArmRegion(regions[i]) || (deformed[i * 3 + 1] >= lo && deformed[i * 3 + 1] <= hi);
       const keep = new Int32Array(vertexCount).fill(-1);
       const positions = [], colors = [], uvs = [], indices = [], source = [];
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -348,16 +366,18 @@
       for (let i = 0; i < vertexCount; i++) chosen[i] = select(i) ? 1 : 0;
       for (let t = 0; t < index.length; t += 3) {
         const tri = [index[t], index[t + 1], index[t + 2]];
-        if (!tri.every((i) => chosen[i])) continue;
+        if (!tri.every((i) => chosen[i]) || !tri.some(inRange)) continue;
         for (const i of tri) {
           if (keep[i] === -1) {
             keep[i] = positions.length / 3;
             source.push(i);
             const room = Math.max(MIN_ROOM_CM, roomCm(i)) / 100 / solved.scale;
-            const placed = envelope && !isArmRegion(regions[i]) ? envelope.place(i, room) : null;
-            const x = placed ? placed[0] : deformed[i * 3] + normals[i * 3] * room;
-            const y = placed ? placed[1] : deformed[i * 3 + 1] + normals[i * 3 + 1] * room;
-            const z = placed ? placed[2] : deformed[i * 3 + 2] + normals[i * 3 + 2] * room;
+            const px = deformed[i * 3], pz = deformed[i * 3 + 2];
+            const py = isArmRegion(regions[i]) ? deformed[i * 3 + 1] : clamp(deformed[i * 3 + 1], lo, hi);
+            const placed = envelope && !isArmRegion(regions[i]) ? envelope.place(px, py, pz, room) : null;
+            const x = placed ? placed[0] : px + normals[i * 3] * room;
+            const y = placed ? placed[1] : py + normals[i * 3 + 1] * room;
+            const z = placed ? placed[2] : pz + normals[i * 3 + 2] * room;
             positions.push(x, y, z);
             const col = colorOf(i);
             colors.push(col.r, col.g, col.b);
@@ -436,102 +456,125 @@
         return t <= 1 ? t : 1 + along(e, w);
       };
 
+      const envelopeLow = crotch + 0.02, envelopeHigh = shoulderY - 0.04;
+      const bodyEnvelope = torsoEnvelope(envelopeLow, envelopeHigh);
+
       // Underwear: always on, so the body is never shown uncovered.
       const briefs = surfaceGarment(
-        (i) => !isArm(i) && y(i) > crotch - 0.04 && y(i) < hipsY + 0.05 &&
-          (r(i) === REGION.pelvis || r(i) === REGION.torso || (r(i) === REGION.thigh && y(i) > crotch - 0.04)),
-        () => 0.15, plain, garmentMaterial({ wireframe: params.wireframe }, UNDERWEAR_HEX, null, 0));
+        (i) => r(i) === REGION.pelvis || r(i) === REGION.torso || r(i) === REGION.thigh,
+        () => 0.15, plain, garmentMaterial({ wireframe: params.wireframe }, UNDERWEAR_HEX, null, 0),
+        null, [crotch - 0.045, hipsY + 0.06]);
       if (briefs) garments.add(briefs);
       if (solved.weights.male < 0.75) {
+        const braRange = [bustY - 0.085, bustY + 0.07];
         const bra = surfaceGarment(
-          (i) => r(i) === REGION.torso && y(i) > bustY - 0.065 && y(i) < bustY + 0.05,
+          (i) => r(i) === REGION.torso,
           () => 0.2, plain, garmentMaterial({ wireframe: params.wireframe }, UNDERWEAR_HEX, null, 0),
-          torsoEnvelope(bustY - 0.07, bustY + 0.055));
+          bodyEnvelope, braRange);
         if (bra) garments.add(bra);
       }
 
-      // Top
-      const top = params.outfit.top;
-      const topZones = params.fit.top;
+      // Room (cm) around the body from a fit zone's ease; 1.2 cm when there is no zone.
       const roomOf = (zone) => (zone ? zone.ease / (2 * Math.PI) : 1.2);
-      const sleeveEnd = top.styleType === 'tee' ? 0.5 : 1.85;
-      const hemY = { blazer: crotch + 0.03, shirt: hipsY - 0.02, knit: hipsY + 0.01, tee: hipsY + 0.02 }[top.styleType] || hipsY;
-      const topColor = new THREE.Color(top.hex);
-      const topZoneOf = (i) => {
-        if (isArm(i) || y(i) > bustY + 0.06) return topZones.shoulders;
-        return y(i) >= (bustY + waistY) / 2 ? topZones.chest : topZones.waist;
+
+      const top = params.outfit.top;
+      const bottom = params.outfit.bottom;
+      const skirtFlare = bottom ? ({ slim: 1, tailored: 3, relaxed: 6, oversized: 10 }[bottom.cut] || 4) : 0;
+      const legRoom = bottom ? ({ slim: 0.5, tailored: 0.9, relaxed: 1.6, oversized: 2.6 }[bottom.cut] || 1) : 0;
+      // Room the bottom garment takes at a height, so a top hanging over it always stays outside it.
+      const bottomRoomAt = (yy) => {
+        if (!bottom) return 0;
+        const zones = params.fit.bottom;
+        const flare = bottom.styleType === 'skirt' ? skirtFlare : 0;
+        if (yy >= crotch) return lerp(roomOf(zones.hips), roomOf(zones.waist), (yy - hipsY) / Math.max(0.01, waistY - hipsY)) + flare;
+        return legRoom + flare;
       };
-      const necklineY = lm.neck_01[1] - 0.012;
-      const topMesh = surfaceGarment(
-        (i) => r(i) !== REGION.head && r(i) !== REGION.hand && r(i) !== REGION.foot && r(i) !== REGION.calf &&
-          y(i) >= hemY && y(i) < necklineY && (!isArm(i) || armT(i) < sleeveEnd) && (r(i) !== REGION.thigh || y(i) > crotch),
-        (i) => {
-          if (isArm(i)) return Math.max(0.6, roomOf(topZones.chest) * 0.35);
-          if (y(i) > shoulderY - 0.03) return Math.max(0.4, (topZones.shoulders ? topZones.shoulders.ease : 1) / 2);
-          return lerp(roomOf(topZones.waist), roomOf(topZones.chest), (y(i) - waistY) / Math.max(0.01, bustY - waistY));
-        },
-        (i) => params.colorForZone(topZoneOf(i), topColor),
-        garmentMaterial(params, top.hex, params.textures.top, 2),
-        torsoEnvelope(Math.max(hemY, crotch + 0.02), shoulderY - 0.04, bustY, 0.45));
-      if (topMesh) garments.add(topMesh);
+
+      // Top
+      if (top) {
+        const topZones = params.fit.top;
+        const sleeveEnd = top.styleType === 'tee' ? 0.5 : 1.85;
+        const hemY = { blazer: crotch + 0.03, shirt: hipsY - 0.02, knit: hipsY + 0.01, tee: hipsY + 0.02 }[top.styleType] || hipsY;
+        const topColor = new THREE.Color(top.hex);
+        const topZoneOf = (i) => {
+          if (isArm(i) || y(i) > bustY + 0.06) return topZones.shoulders;
+          return y(i) >= (bustY + waistY) / 2 ? topZones.chest : topZones.waist;
+        };
+        const necklineY = lm.neck_01[1] - 0.012;
+        const topMesh = surfaceGarment(
+          (i) => r(i) !== REGION.hand && r(i) !== REGION.foot && r(i) !== REGION.calf &&
+            (!isArm(i) || armT(i) < sleeveEnd),
+          (i) => {
+            if (isArm(i)) return Math.max(0.6, roomOf(topZones.chest) * 0.35);
+            if (y(i) > shoulderY - 0.03) return Math.max(0.4, (topZones.shoulders ? topZones.shoulders.ease : 1) / 2);
+            const room = lerp(roomOf(topZones.waist), roomOf(topZones.chest), (y(i) - waistY) / Math.max(0.01, bustY - waistY));
+            return y(i) < waistY + 0.03 ? Math.max(room, bottomRoomAt(y(i)) + 0.4) : room;
+          },
+          (i) => params.colorForZone(topZoneOf(i), topColor),
+          garmentMaterial(params, top.hex, params.textures.top, 2),
+          torsoEnvelope(envelopeLow, envelopeHigh, bustY, 0.45),
+          [hemY, necklineY]);
+        if (topMesh) garments.add(topMesh);
+      }
 
       // Bottom
-      const bottom = params.outfit.bottom;
-      const botZones = params.fit.bottom;
-      const botColor = new THREE.Color(bottom.hex);
-      const waistBandY = waistY - 0.015;
-      if (bottom.styleType === 'skirt') {
-        const ring = (atY, flareCm, zone) => {
-          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-          for (let i = 0; i < vertexCount; i++) {
-            if (isArm(i) || Math.abs(y(i) - atY) > 0.012) continue;
-            minX = Math.min(minX, deformed[i * 3]); maxX = Math.max(maxX, deformed[i * 3]);
-            minZ = Math.min(minZ, deformed[i * 3 + 2]); maxZ = Math.max(maxZ, deformed[i * 3 + 2]);
-          }
-          const room = (Math.max(MIN_ROOM_CM, roomOf(zone)) + flareCm) / 100 / solved.scale;
-          return {
-            y: atY, rx: (maxX - minX) / 2 + room, rz: (maxZ - minZ) / 2 + room,
-            cz: (maxZ + minZ) / 2, color: params.colorForZone(zone, botColor)
-          };
-        };
-        const flare = { slim: 1, tailored: 3, relaxed: 6, oversized: 10 }[bottom.cut] || 4;
-        const rings = [ring(kneeY - 0.12, flare, botZones.hips), ring(hipsY, 0, botZones.hips), ring(waistBandY, 0, botZones.waist)];
-        const skirtGeom = params.loft(rings);
-        skirtGeom.translate(0, 0, rings[1].cz);
-        if (!params.fitMap) skirtGeom.deleteAttribute('color');
-        garments.add(new THREE.Mesh(skirtGeom, garmentMaterial(params, bottom.hex, params.textures.bottom, 2)));
-      } else {
-        const legRoom = { slim: 0.5, tailored: 0.9, relaxed: 1.6, oversized: 2.6 }[bottom.cut] || 1;
-        const wide = bottom.styleType === 'wide';
-        const botZoneOf = (i) => {
-          if (y(i) < crotch) return botZones.inseam;
-          return y(i) > (hipsY + waistY) / 2 ? botZones.waist : botZones.hips;
-        };
-        const botMesh = surfaceGarment(
-          (i) => !isArm(i) && r(i) !== REGION.foot && r(i) !== REGION.head && y(i) <= waistBandY && y(i) > ankleY + 0.025 &&
-            (r(i) !== REGION.torso || y(i) > hipsY),
-          (i) => {
-            if (y(i) >= crotch) {
-              return lerp(roomOf(botZones.hips), roomOf(botZones.waist), (y(i) - hipsY) / Math.max(0.01, waistY - hipsY));
+      if (bottom) {
+        const botZones = params.fit.bottom;
+        const botColor = new THREE.Color(bottom.hex);
+        const waistBandY = waistY - 0.015;
+        if (bottom.styleType === 'skirt') {
+          const ring = (atY, flareCm, zone) => {
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+            for (let i = 0; i < vertexCount; i++) {
+              if (isArm(i) || Math.abs(y(i) - atY) > 0.012) continue;
+              minX = Math.min(minX, deformed[i * 3]); maxX = Math.max(maxX, deformed[i * 3]);
+              minZ = Math.min(minZ, deformed[i * 3 + 2]); maxZ = Math.max(maxZ, deformed[i * 3 + 2]);
             }
-            const belowKnee = clamp((kneeY - y(i)) / Math.max(0.01, kneeY - ankleY), 0, 1);
-            return legRoom + (wide ? belowKnee * 3.5 : 0);
-          },
-          (i) => params.colorForZone(botZoneOf(i), botColor),
-          garmentMaterial(params, bottom.hex, params.textures.bottom, 1),
-          torsoEnvelope(crotch + 0.025, waistBandY));
-        if (botMesh) garments.add(botMesh);
+            const room = (Math.max(MIN_ROOM_CM, roomOf(zone)) + flareCm) / 100 / solved.scale;
+            return {
+              y: atY, rx: (maxX - minX) / 2 + room, rz: (maxZ - minZ) / 2 + room,
+              cz: (maxZ + minZ) / 2, color: params.colorForZone(zone, botColor)
+            };
+          };
+          const rings = [ring(kneeY - 0.12, skirtFlare, botZones.hips), ring(hipsY, 0, botZones.hips), ring(waistBandY, 0, botZones.waist)];
+          const skirtGeom = params.loft(rings);
+          skirtGeom.translate(0, 0, rings[1].cz);
+          if (!params.fitMap) skirtGeom.deleteAttribute('color');
+          garments.add(new THREE.Mesh(skirtGeom, garmentMaterial(params, bottom.hex, params.textures.bottom, 2)));
+        } else {
+          const wide = bottom.styleType === 'wide';
+          const botZoneOf = (i) => {
+            if (y(i) < crotch) return botZones.inseam;
+            return y(i) > (hipsY + waistY) / 2 ? botZones.waist : botZones.hips;
+          };
+          const botMesh = surfaceGarment(
+            (i) => !isArm(i) && r(i) !== REGION.foot && r(i) !== REGION.head,
+            (i) => {
+              if (y(i) >= crotch) {
+                return lerp(roomOf(botZones.hips), roomOf(botZones.waist), (y(i) - hipsY) / Math.max(0.01, waistY - hipsY));
+              }
+              const belowKnee = clamp((kneeY - y(i)) / Math.max(0.01, kneeY - ankleY), 0, 1);
+              return legRoom + (wide ? belowKnee * 3.5 : 0);
+            },
+            (i) => params.colorForZone(botZoneOf(i), botColor),
+            garmentMaterial(params, bottom.hex, params.textures.bottom, 1),
+            bodyEnvelope,
+            [ankleY + 0.025, waistBandY]);
+          if (botMesh) garments.add(botMesh);
+        }
       }
 
       // Shoes
       const shoes = params.outfit.shoes;
-      const bootTop = shoes.styleType === 'boot' ? ankleY + 0.13 : ankleY + 0.01;
-      const shoeMesh = surfaceGarment(
-        (i) => r(i) === REGION.foot || (r(i) === REGION.calf && y(i) < bootTop),
-        () => 0.5,
-        () => new THREE.Color(shoes.hex),
-        garmentMaterial({ ...params, fitMap: false }, shoes.hex, params.textures.shoes, 3));
-      if (shoeMesh) garments.add(shoeMesh);
+      if (shoes) {
+        const bootTop = shoes.styleType === 'boot' ? ankleY + 0.13 : ankleY + 0.01;
+        const shoeMesh = surfaceGarment(
+          (i) => r(i) === REGION.foot || (r(i) === REGION.calf && y(i) < bootTop),
+          () => 0.5,
+          () => new THREE.Color(shoes.hex),
+          garmentMaterial({ ...params, fitMap: false }, shoes.hex, params.textures.shoes, 3));
+        if (shoeMesh) garments.add(shoeMesh);
+      }
     }
 
     return {

@@ -108,7 +108,10 @@ function validateAppState(state) {
   const outfitKeys = ['top', 'bottom', 'shoes'];
   if (!hasExactKeys(state.outfit, outfitKeys)) return 'Outfit settings are invalid.';
   for (const category of outfitKeys) {
-    if (!validateGarment(state.outfit[category], category)) return `Outfit item "${category}" is invalid.`;
+    // null = nothing worn in that slot
+    if (state.outfit[category] !== null && !validateGarment(state.outfit[category], category)) {
+      return `Outfit item "${category}" is invalid.`;
+    }
   }
 
   const filterKeys = ['hearts', 'distort', 'glow', 'vintage'];
