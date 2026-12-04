@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -155,6 +156,12 @@ test('server delivers the frontend from the project root URL', async (t) => {
   const response = await fetch(baseUrl);
   assert.equal(response.status, 200);
   assert.match(await response.text(), /BeYou — Virtual Fitting Room/);
+});
+
+test('frontend application script has valid JavaScript syntax', () => {
+  const appScript = path.join(__dirname, '..', 'frontend', 'app.js');
+  const result = spawnSync(process.execPath, ['--check', appScript], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('AI garment generation requires an explicit backend provider configuration', async (t) => {

@@ -2254,7 +2254,7 @@
           for (const view of viewNames) views[view] = await readFileAsDataUrl(viewFiles[view]);
           const createResponse = await fetch(`/api/garments/3d-generation`, {
             method: `POST`,
-            headers: { `Content-Type`: `application/json` },
+            headers: { 'Content-Type': `application/json` },
             body: JSON.stringify({ views: views })
           });
           const created = await readApiResponse(createResponse);
@@ -2305,7 +2305,7 @@
         const input = event.target;
         const files = Array.from(input.files || []);
         input.value = ``;
-        const modelFile = files.find(function (file) /\.(glb|gltf)$/i.test(file.name));
+        const modelFile = files.find(function (file) { return /\.(glb|gltf)$/i.test(file.name); });
         const totalSize = files.reduce(function (sum, file) { return sum + file.size; }, 0);
         if (!modelFile || totalSize > 150 * 1024 * 1024) {
           setText(`tripo-generation-status`, `Choose a .glb or .gltf model and keep all selected files under 150 MB.`);
