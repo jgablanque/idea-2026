@@ -504,6 +504,11 @@
       </div>
 
       <div class="ar-coach-grid">
+        <button type="button" class="mobile-pose-settings-toggle" id="mobile-pose-settings-toggle" aria-controls="pose-settings-panel" aria-expanded="false" onclick="toggleMobilePoseSettings()">
+          <i data-lucide="sliders-horizontal" aria-hidden="true"></i>
+          <span>Settings</span>
+        </button>
+
         <!-- Camera preview -->
         <div class="tile phone-simulator-tile">
           <div class="phone-chassis">
@@ -517,7 +522,7 @@
               <div class="ar-bottom-hud">
                 <div class="ar-guidance-pill" id="ar-guidance-text">Good framing - ready to capture</div>
                 <div class="ar-camera-controls">
-                  <button type="button" class="btn-secondary" id="toggle-ar-camera-btn" aria-pressed="false" onclick="toggleArCamera()">Use camera</button>
+                  <button type="button" class="btn-secondary" id="toggle-ar-camera-btn" aria-pressed="false" onclick="toggleArCamera()">Start camera</button>
                   <span class="ar-camera-status" id="ar-camera-status" role="status" aria-live="polite">Preview mode</span>
                 </div>
                 <button type="button" class="btn-primary" onclick="captureArComparison()">
@@ -531,8 +536,15 @@
 
         <!-- Pose controls and comparison -->
         <div class="controls-stack">
-          <div class="tile">
-            <div class="tile-header">
+          <div class="tile pose-settings-tile" id="pose-settings-panel" role="dialog" aria-modal="false" aria-labelledby="pose-settings-title" aria-hidden="false">
+            <div class="mobile-pose-settings-header">
+              <h2 id="pose-settings-title">Camera settings</h2>
+              <button type="button" class="btn-secondary" onclick="closeMobilePoseSettings()">
+                <i data-lucide="check" aria-hidden="true"></i>
+                <span>Done</span>
+              </button>
+            </div>
+            <div class="tile-header pose-settings-titlebar">
               <div>
                 <h2 class="tile-title">Camera guide</h2>
                 <p class="tile-subtitle">Low angle for trousers; level for tops.</p>
@@ -596,7 +608,7 @@
           </div>
 
           <!-- Capture comparison -->
-          <div class="tile">
+          <div class="tile pose-comparison-tile">
             <div class="tile-header">
               <div>
                 <h2 class="tile-title" style="font-size: var(--subhead-size);">Compare fit</h2>
@@ -631,6 +643,8 @@
       <span>Visual estimates only. Use measurements for accurate sizing.</span>
     </footer>
   </main>
+
+  <button type="button" class="mobile-pose-settings-backdrop" aria-label="Close camera settings" aria-hidden="true" tabindex="-1" onclick="closeMobilePoseSettings()"></button>
 
   <!-- Bottom-Right Anchored 'Write a Suggestion' / Feedback Button -->
   <button type="button" class="fab-suggestion" id="open-suggestion-btn" onclick="openSuggestionModal()">

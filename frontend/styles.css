@@ -1451,6 +1451,10 @@
       align-items: start;
     }
 
+    .mobile-pose-settings-backdrop,
+    .mobile-pose-settings-toggle,
+    .mobile-pose-settings-header { display: none; }
+
     .phone-simulator-tile {
       display: grid;
       justify-items: center;
@@ -1759,6 +1763,7 @@
       .headline-stack .eyebrow { display: none; }
       .headline-stack h1 { margin: 0; font-size: 1.75rem; }
       .headline-stack .lede { margin: var(--space-xs) 0 0; }
+      #panel-ar .headline-stack .lede { display: none; }
       .fitting-workspace {
         grid-template-areas: "settings-toggle" "viewport";
         gap: var(--space-sm);
@@ -1831,6 +1836,100 @@
       .mobile-fitting-settings-header .btn-secondary { min-height: 38px; }
       .fitting-settings-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-sm); }
       .fitting-settings-panel .tile.figure { padding: var(--space-md) var(--space-sm); }
+      .ar-coach-grid {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "pose-settings-toggle" "pose-camera" "pose-comparison";
+        gap: var(--space-sm);
+      }
+      .mobile-pose-settings-toggle {
+        grid-area: pose-settings-toggle;
+        justify-self: end;
+        min-height: 40px;
+        padding: 0 var(--space-md);
+        border: 1px solid var(--outline-variant);
+        border-radius: var(--rounded-full);
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-xs);
+        background: var(--surface-container-low);
+        color: var(--on-surface);
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .mobile-pose-settings-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      .phone-simulator-tile {
+        grid-area: pose-camera;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      .phone-chassis {
+        max-width: none;
+        padding: 0;
+        border-radius: 0;
+        background: transparent;
+      }
+      .phone-screen {
+        width: 100%;
+        height: min(64vh, 620px);
+        height: min(64svh, 620px);
+        min-height: 360px;
+        aspect-ratio: auto;
+        border-radius: var(--rounded-lg);
+      }
+      .ar-bottom-hud { bottom: var(--space-sm); left: var(--space-sm); right: var(--space-sm); gap: var(--space-xs); }
+      .ar-guidance-pill { max-width: 100%; padding: 6px 10px; font-size: 0.75rem; }
+      .ar-camera-controls { display: flex; align-items: center; justify-content: center; gap: var(--space-sm); }
+      .ar-camera-controls .btn-secondary { min-height: 44px; }
+      .ar-camera-status { max-width: 52%; }
+      .ar-bottom-hud > .btn-primary { width: 100%; min-height: 48px; justify-content: center; }
+      .controls-stack { display: contents; }
+      .pose-settings-tile { display: none; }
+      .pose-comparison-tile { grid-area: pose-comparison; }
+      .mobile-pose-settings-backdrop {
+        display: none;
+        position: fixed;
+        z-index: 999;
+        inset: 0;
+        padding: 0;
+        border: 0;
+        background: var(--backdrop-scrim);
+      }
+      body.mobile-pose-settings-open { overflow: hidden; }
+      body.mobile-pose-settings-open .mobile-pose-settings-backdrop { display: block; }
+      body.mobile-pose-settings-open .pose-settings-tile {
+        position: fixed;
+        z-index: 1000;
+        inset: calc(64px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom));
+        display: grid;
+        grid-template-columns: 1fr;
+        align-content: start;
+        gap: var(--space-md);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: var(--space-md);
+        border: 1px solid var(--outline-variant);
+        border-radius: var(--rounded-lg);
+        background: var(--background);
+        box-shadow: var(--tile-shadow-hover);
+      }
+      .mobile-pose-settings-header {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-md);
+        padding: var(--space-xs) 0;
+        background: var(--background);
+      }
+      .mobile-pose-settings-header h2 { margin: 0; font-size: var(--subhead-size); }
+      .mobile-pose-settings-header .btn-secondary { min-height: 38px; }
+      .pose-settings-titlebar { display: none; }
       .fab-suggestion {
         bottom: var(--space-md);
         right: var(--space-md);

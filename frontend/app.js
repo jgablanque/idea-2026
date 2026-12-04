@@ -1234,6 +1234,27 @@
         return { score: score, locked: score >= 80, preset: preset, instruction: instruction };
       }
 
+      function drawVideoCover(ctx, video, width, height) {
+        const sourceWidth = video.videoWidth;
+        const sourceHeight = video.videoHeight;
+        if (!sourceWidth || !sourceHeight) return;
+
+        const sourceRatio = sourceWidth / sourceHeight;
+        const targetRatio = width / height;
+        let sourceX = 0;
+        let sourceY = 0;
+        let cropWidth = sourceWidth;
+        let cropHeight = sourceHeight;
+        if (sourceRatio > targetRatio) {
+          cropWidth = sourceHeight * targetRatio;
+          sourceX = (sourceWidth - cropWidth) / 2;
+        } else {
+          cropHeight = sourceWidth / targetRatio;
+          sourceY = (sourceHeight - cropHeight) / 2;
+        }
+        ctx.drawImage(video, sourceX, sourceY, cropWidth, cropHeight, 0, 0, width, height);
+      }
+
       function renderArViewfinder() {
         const canvas = document.getElementById(`ar-canvas`);
         if (!canvas) return;
@@ -1427,7 +1448,7 @@
           ctx.clearRect(0, 0, arCanvas.width, arCanvas.height);
           const video = document.getElementById(`ar-camera-video`);
           if (arCameraStream && video && video.readyState >= 2) {
-            ctx.drawImage(video, 0, 0, arCanvas.width, arCanvas.height);
+            drawVideoCover(ctx, video, arCanvas.width, arCanvas.height);
           }
           ctx.drawImage(srcAr, 0, 0, arCanvas.width, arCanvas.height);
         }
@@ -1710,6 +1731,9 @@
         if (tabId !== `fitting` && document.body.classList.contains(`mobile-fitting-settings-open`)) {
           setMobileFittingSettingsOpen(false, false);
         }
+        if (tabId !== `ar-coach` && document.body.classList.contains(`mobile-pose-settings-open`)) {
+          setMobilePoseSettingsOpen(false, false);
+        }
         if (leavingWebcam) setFilterGalleryOpen(false);
         appState.activeTab = tabId;
         document.body.classList.toggle(`webcam-mode`, tabId === `webcam`);
@@ -1802,6 +1826,49 @@
       };
 
       window.addEventListener(`resize`, syncMobileFittingSettingsMode);
+
+      function syncMobilePoseSettingsMode() {
+        const panel = document.getElementById(`pose-settings-panel`);
+        const toggle = document.getElementById(`mobile-pose-settings-toggle`);
+        if (!panel || !toggle) return;
+        const isMobile = window.matchMedia(`(max-width: 640px)`).matches;
+        document.body.classList.remove(`mobile-pose-settings-open`);
+        panel.setAttribute(`aria-hidden`, String(isMobile));
+        panel.setAttribute(`aria-modal`, String(isMobile));
+        toggle.setAttribute(`aria-expanded`, `false`);
+      }
+
+      function setMobilePoseSettingsOpen(open, restoreFocus) {
+        const panel = document.getElementById(`pose-settings-panel`);
+        const toggle = document.getElementById(`mobile-pose-settings-toggle`);
+        if (!panel || !toggle) return;
+        if (!window.matchMedia(`(max-width: 640px)`).matches) {
+          panel.setAttribute(`aria-hidden`, `false`);
+          panel.setAttribute(`aria-modal`, `false`);
+          return;
+        }
+
+        document.body.classList.toggle(`mobile-pose-settings-open`, open);
+        panel.setAttribute(`aria-hidden`, String(!open));
+        panel.setAttribute(`aria-modal`, String(open));
+        toggle.setAttribute(`aria-expanded`, String(open));
+        if (open) {
+          const closeButton = panel.querySelector(`.mobile-pose-settings-header button`);
+          if (closeButton) closeButton.focus();
+        } else if (restoreFocus !== false) {
+          toggle.focus();
+        }
+      }
+
+      window.toggleMobilePoseSettings = function toggleMobilePoseSettings() {
+        setMobilePoseSettingsOpen(!document.body.classList.contains(`mobile-pose-settings-open`));
+      };
+
+      window.closeMobilePoseSettings = function closeMobilePoseSettings() {
+        setMobilePoseSettingsOpen(false);
+      };
+
+      window.addEventListener(`resize`, syncMobilePoseSettingsMode);
 
       window.toggleTheme = function toggleTheme() {
         appState.theme = appState.theme === `light` ? `dark` : `light`;
@@ -2091,10 +2158,27 @@
         if (button) {
           button.disabled = false;
           button.setAttribute(`aria-pressed`, `false`);
-          button.textContent = `Use camera`;
+          button.textContent = `Start camera`;
         }
         setArCameraStatus(message || `Preview mode`, false);
         renderArViewfinder();
+      }
+
+      function getArCameraErrorMessage(error) {
+        const errorName = error && error.name;
+        if (errorName === `NotAllowedError` || errorName === `PermissionDeniedError`) {
+          return `Allow camera access in your browser settings.`;
+        }
+        if (errorName === `NotFoundError` || errorName === `DevicesNotFoundError`) {
+          return `No camera was found on this device.`;
+        }
+        if (errorName === `NotReadableError` || errorName === `TrackStartError`) {
+          return `Camera is busy. Close other camera apps and try again.`;
+        }
+        if (errorName === `SecurityError`) {
+          return `Camera needs HTTPS or localhost.`;
+        }
+        return `Camera unavailable. Check permissions and try again.`;
       }
 
       window.toggleArCamera = async function toggleArCamera() {
@@ -2103,7 +2187,7 @@
           return;
         }
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          setArCameraStatus(`Camera needs a supported browser and HTTPS.`, true);
+          setArCameraStatus(`Camera needs HTTPS or localhost.`, true);
           return;
         }
 
@@ -2120,9 +2204,7 @@
           const stream = await navigator.mediaDevices.getUserMedia({
             audio: false,
             video: {
-              facingMode: { ideal: `environment` },
-              width: { ideal: 1280 },
-              height: { ideal: 720 }
+              facingMode: { ideal: `user` },
             }
           });
           if (requestToken !== arCameraRequestToken || document.hidden || appState.activeTab !== `ar-coach`) {
@@ -2147,7 +2229,7 @@
         } catch (error) {
           if (requestToken !== arCameraRequestToken) return;
           stopArCamera();
-          setArCameraStatus(`Camera unavailable. Check access and HTTPS.`, true);
+          setArCameraStatus(getArCameraErrorMessage(error), true);
         } finally {
           if (requestToken === arCameraRequestToken) {
             arCameraStarting = false;
@@ -2469,9 +2551,13 @@
             if (document.body.classList.contains(`mobile-fitting-settings-open`)) {
               setMobileFittingSettingsOpen(false);
             }
+            if (document.body.classList.contains(`mobile-pose-settings-open`)) {
+              setMobilePoseSettingsOpen(false);
+            }
           }
         });
         syncMobileFittingSettingsMode();
+        syncMobilePoseSettingsMode();
         setupMobileSuggestionButton();
         document.addEventListener(`visibilitychange`, function () {
           if (document.hidden) {
