@@ -85,6 +85,7 @@
           shoes:  Object.assign({}, WARDROBE.shoes[0])
         },
         sizeSystem: `uk`,
+        sizes: { top: `auto`, bottom: `auto`, shoes: `auto` },
         fitMapEnabled: false,
         wireframeEnabled: false,
         webcamFilters: {
@@ -164,61 +165,33 @@
         return val || `#171717`;
       }
 
-      function computeFitZones() {
-        const b = appState.body;
-        const topCutBonus = { slim: 2, tailored: 5, relaxed: 10, oversized: 16 }[appState.outfit.top.cut] || 5;
-        const botCutBonus = { slim: 1, tailored: 4, relaxed: 9, oversized: 15 }[appState.outfit.bottom.cut] || 4;
+      const sizing = window.beYouSizing;
+      const CATEGORY_TITLES = { top: `Top`, bottom: `Bottom`, shoes: `Shoes` };
 
-        // Baseline garment block derived from standard UK 10/M reference
-        const massExtra = (b.weight - 68) * 0.35;
-        const chestEst = Math.round(88 + (b.shoulderWidth - 44) * 1.4 + massExtra);
+      // Fit of one garment at its selected size ('auto' = recommended). Null for shoes (no foot input yet).
+      function currentFit(cat) {
+        const garment = appState.outfit[cat];
+        const recommendation = sizing.recommendSize(appState.body, cat, garment);
+        if (!recommendation) return null;
+        const choice = appState.sizes[cat];
+        const size = sizing.SIZES.includes(choice) ? choice : recommendation.size;
+        return {
+          recommendation: recommendation,
+          size: size,
+          zones: sizing.fitGarment(appState.body, cat, garment, size)
+        };
+      }
 
-        const zones = [
-          {
-            name: `Shoulders`,
-            ease: Math.round((44 + topCutBonus * 0.45) - b.shoulderWidth + 2),
-            measure: `${b.shoulderWidth} cm`
-          },
-          {
-            name: `Chest`,
-            ease: Math.round((92 + topCutBonus) - chestEst),
-            measure: `${chestEst} cm`
-          },
-          {
-            name: `Waist`,
-            ease: Math.round((76 + (topCutBonus + botCutBonus) * 0.5) - b.waistGirth),
-            measure: `${b.waistGirth} cm`
-          },
-          {
-            name: `Hips`,
-            ease: Math.round((98 + botCutBonus) - b.hipWidth),
-            measure: `${b.hipWidth} cm`
-          },
-          {
-            name: `Inseam drip`,
-            ease: Math.round(6 + ((b.height - b.torsoLength) / b.height - 0.70) * 40 + botCutBonus * 0.3),
-            measure: `${Math.round(b.height * 0.46 - (b.torsoLength - 51) * 0.5)} cm`
-          }
-        ];
+      function zoneIndex(fit) {
+        const map = {};
+        if (fit) fit.zones.forEach(function (z) { map[z.key] = z; });
+        return map;
+      }
 
-        return zones.map(function (z) {
-          let tier = `ideal`;
-          let label = `Ideal ease`;
-          if (z.ease < 0) {
-            tier = `tight`;
-            label = `Tight (${z.ease} cm)`;
-          } else if (z.ease <= 2) {
-            tier = `snug`;
-            label = `Snug (+${z.ease} cm)`;
-          } else if (z.ease >= 11) {
-            tier = `relaxed`;
-            label = `Relaxed (+${z.ease} cm)`;
-          } else {
-            tier = `ideal`;
-            label = `Ideal (+${z.ease} cm)`;
-          }
-          return { name: z.name, ease: z.ease, measure: z.measure, tier: tier, label: label };
-        });
+      // Size label in the selected sizing system, e.g. "10" (UK) or "M" (Intl).
+      function sizeShort(size) {
+        const system = SIZE_SYSTEMS[appState.sizeSystem] ? appState.sizeSystem : `uk`;
+        return SIZE_SYSTEMS[system][sizing.SIZES.indexOf(size)];
       }
 
       function computeStyleScorecard() {
@@ -326,11 +299,14 @@
       let fallback2dCtx = null;
       let mannequinAnimId = null;
 
-      function easeToColor(ease) {
-        if (ease < 0) return new THREE.Color(getTokenColor(`--error`));
-        if (ease <= 2) return new THREE.Color(getTokenColor(`--warning`));
-        if (ease >= 11) return new THREE.Color(getTokenColor(`--primary`));
-        return new THREE.Color(getTokenColor(`--positive`));
+      const TIER_TOKENS = { tight: `--error`, snug: `--warning`, relaxed: `--primary`, ideal: `--positive` };
+      function tierColor(zone, fallback) {
+        return zone ? new THREE.Color(getTokenColor(TIER_TOKENS[zone.tier])) : fallback;
+      }
+
+      // Radial room (m) a girth zone adds around the body; tight garments hug the body.
+      function girthSpread(zone) {
+        return zone ? Math.max(0.002, zone.ease / (2 * Math.PI * 100)) : 0.016;
       }
 
       function buildLoftedGeometry(rings, radialSegs) {
@@ -564,9 +540,8 @@
         }
 
         const b = appState.body;
-        const fitZones = computeFitZones();
-        const zoneMap = {};
-        fitZones.forEach(function (z) { zoneMap[z.name] = z; });
+        const topZ = zoneIndex(currentFit(`top`));
+        const botZ = zoneIndex(currentFit(`bottom`));
 
         const hScale = b.height / 174;
         const massFactor = Math.sqrt(b.weight / 68);
@@ -600,18 +575,21 @@
         const useFitMap = appState.fitMapEnabled;
         const useWire = appState.wireframeEnabled;
 
-        // Torso / Top garment loft
-        const topCutSpread = { slim: 0.008, tailored: 0.016, relaxed: 0.028, oversized: 0.042 }[appState.outfit.top.cut] || 0.016;
-        const colShoulder = useFitMap ? easeToColor(zoneMap.Shoulders.ease) : topCol;
-        const colChest = useFitMap ? easeToColor(zoneMap.Chest.ease) : topCol;
-        const colWaist = useFitMap ? easeToColor(zoneMap.Waist.ease) : topCol;
-        const colHip = useFitMap ? easeToColor(zoneMap.Hips.ease) : botCol;
+        // Torso / Top garment loft: garment room follows the fit at the selected size
+        const topWaistSpread = girthSpread(topZ.waist);
+        const topChestSpread = girthSpread(topZ.chest);
+        const shoulderSpread = topZ.shoulders ? Math.max(0.002, topZ.shoulders.ease / 200) : 0.011;
+        const colShoulder = useFitMap ? tierColor(topZ.shoulders, topCol) : topCol;
+        const colChest = useFitMap ? tierColor(topZ.chest, topCol) : topCol;
+        const colWaist = useFitMap ? tierColor(topZ.waist, topCol) : topCol;
+        const colHip = useFitMap ? tierColor(botZ.hips, botCol) : botCol;
+        const colBotWaist = useFitMap ? tierColor(botZ.waist, botCol) : botCol;
 
         const torsoRings = [
-          { y: hipY - 0.03, rx: hipRx + topCutSpread * 0.6, rz: hipRz + topCutSpread * 0.5, color: useFitMap ? colHip : topCol },
-          { y: waistY,      rx: waistRx + topCutSpread,      rz: waistRz + topCutSpread * 0.85, color: colWaist },
-          { y: chestY,      rx: chestRx + topCutSpread,      rz: chestRz + topCutSpread * 0.85, color: colChest },
-          { y: shoulderY,   rx: shoulderRx + topCutSpread * 0.7, rz: 0.088 * massFactor, color: colShoulder },
+          { y: hipY - 0.03, rx: hipRx + topWaistSpread * 0.6, rz: hipRz + topWaistSpread * 0.5, color: colWaist },
+          { y: waistY,      rx: waistRx + topWaistSpread,      rz: waistRz + topWaistSpread * 0.85, color: colWaist },
+          { y: chestY,      rx: chestRx + topChestSpread,      rz: chestRz + topChestSpread * 0.85, color: colChest },
+          { y: shoulderY,   rx: shoulderRx + shoulderSpread, rz: 0.088 * massFactor, color: colShoulder },
           { y: neckY - 0.01, rx: 0.056 * massFactor,         rz: 0.052 * massFactor, color: skinCol }
         ];
 
@@ -644,7 +622,7 @@
         root.add(headMesh);
 
         // Arms (dynamic shoulder anchor & sleeve coverage)
-        const armRadiusUpper = 0.046 * massFactor + topCutSpread * 0.5;
+        const armRadiusUpper = 0.046 * massFactor + topChestSpread * 0.5;
         const armRadiusWrist = 0.030 * massFactor;
         const sleeveEndFactor = appState.outfit.top.styleType === `tee` ? 0.42 : 0.88;
         const armLen = 0.54 * hScale;
@@ -682,8 +660,11 @@
         });
 
         // Bottom Garment (Skirt vs Trousers)
+        // Leg shape still follows the cut (no thigh/knee measurements); waist and hips follow the fit.
         const botCutSpread = { slim: 0.008, tailored: 0.020, relaxed: 0.038, oversized: 0.062 }[appState.outfit.bottom.cut] || 0.024;
-        const colInseam = useFitMap ? easeToColor(zoneMap[`Inseam drip`].ease) : botCol;
+        const hipSpread = girthSpread(botZ.hips);
+        const botWaistSpread = girthSpread(botZ.waist);
+        const colInseam = useFitMap ? tierColor(botZ.inseam, colHip) : botCol;
         const hasBotTex = Boolean(sessionUploads.bottom && sessionUploads.bottom.texture && !useFitMap);
         const botMatOpts = {
           vertexColors: !hasBotTex,
@@ -702,8 +683,8 @@
           const skirtHemY = kneeY - 0.14;
           const skirtRings = [
             { y: skirtHemY, rx: hipRx + botCutSpread * 1.6, rz: hipRz + botCutSpread * 1.4, color: colInseam },
-            { y: hipY - 0.02, rx: hipRx + 0.014, rz: hipRz + 0.012, color: colHip },
-            { y: waistY - 0.02, rx: waistRx + 0.010, rz: waistRz + 0.010, color: colHip }
+            { y: hipY - 0.02, rx: hipRx + hipSpread, rz: hipRz + hipSpread * 0.86, color: colHip },
+            { y: waistY - 0.02, rx: waistRx + botWaistSpread, rz: waistRz + botWaistSpread, color: colBotWaist }
           ];
           const skirtMesh = new THREE.Mesh(buildLoftedGeometry(smoothRings(skirtRings), 28), new THREE.MeshStandardMaterial(botMatOpts));
           root.add(skirtMesh);
@@ -720,9 +701,9 @@
         } else {
           // Pelvic bridge + Two parametric trouser legs
           const pelvisRings = [
-            { y: hipY - 0.10, rx: hipRx + botCutSpread * 0.4, rz: hipRz + botCutSpread * 0.4, color: colHip },
-            { y: hipY,        rx: hipRx + 0.015, rz: hipRz + 0.014, color: colHip },
-            { y: waistY - 0.02, rx: waistRx + 0.012, rz: waistRz + 0.010, color: colHip }
+            { y: hipY - 0.10, rx: hipRx + hipSpread * 0.8, rz: hipRz + hipSpread * 0.7, color: colHip },
+            { y: hipY,        rx: hipRx + hipSpread, rz: hipRz + hipSpread * 0.9, color: colHip },
+            { y: waistY - 0.02, rx: waistRx + botWaistSpread, rz: waistRz + botWaistSpread * 0.85, color: colBotWaist }
           ];
           const pelvisMesh = new THREE.Mesh(buildLoftedGeometry(smoothRings(pelvisRings), 24), new THREE.MeshStandardMaterial(botMatOpts));
           root.add(pelvisMesh);
@@ -1593,30 +1574,18 @@
       function refreshKpisAndScorecard() {
         const b = appState.body;
         const sc = computeStyleScorecard();
-        const zones = computeFitZones();
 
         const bmi = (b.weight / Math.pow(b.height / 100, 2)).toFixed(1);
         const torsoRatio = (b.torsoLength / (b.height * 0.62)).toFixed(2);
-        let sizeBand = 1;
-        if (b.waistGirth < 67 && b.hipWidth < 90) sizeBand = 0;
-        else if (b.waistGirth > 90 || b.hipWidth > 108) sizeBand = 3;
-        else if (b.waistGirth > 80 || b.hipWidth > 100) sizeBand = 2;
-        const sizeSystem = SIZE_SYSTEMS[appState.sizeSystem] ? appState.sizeSystem : `uk`;
         const sizeSystemSelect = document.getElementById(`size-system-select`);
-        if (sizeSystemSelect) sizeSystemSelect.value = sizeSystem;
-        const alphaSize = [`S`, `M`, `L`, `XL`][sizeBand];
-        const recommendedSize = SIZE_SYSTEMS[sizeSystem][sizeBand];
-        const sizeLabel = sizeSystem === `international` ? recommendedSize : `${recommendedSize} / ${alphaSize}`;
-
-        const tightCount = zones.filter(function (z) { return z.ease < 0; }).length;
-        const easeNote = tightCount > 0
-          ? `${tightCount} tight zone(s) detected`
-          : `Tailored ease across chest & waist`;
+        if (sizeSystemSelect) sizeSystemSelect.value = SIZE_SYSTEMS[appState.sizeSystem] ? appState.sizeSystem : `uk`;
+        const topRec = currentFit(`top`).recommendation;
+        const botRec = currentFit(`bottom`).recommendation;
 
         setText(`kpi-match-score`, `${sc.overall}%`);
         setText(`kpi-match-note`, sc.overall >= 88 ? `Strong harmony & cut balance` : `Adjustable pairing potential`);
-        setText(`kpi-size-profile`, sizeLabel);
-        setText(`kpi-ease-note`, `${easeNote} · Approximate sizing`);
+        setText(`kpi-size-profile`, `${sizeShort(topRec.size)} · ${sizeShort(botRec.size)}`);
+        setText(`kpi-ease-note`, `Top: ${topRec.confidence.toLowerCase()} · Bottom: ${botRec.confidence.toLowerCase()}`);
         setText(`kpi-torso-ratio`, torsoRatio);
         setText(`kpi-proportion-note`, Number(torsoRatio) > 0.51 ? `Longer torso proportion` : Number(torsoRatio) < 0.45 ? `Elongated leg proportion` : `Balanced vertical proportion`);
         setText(`kpi-bmi`, bmi);
@@ -1664,15 +1633,37 @@
       function refreshFitMapPanel() {
         const grid = document.getElementById(`fit-zones-grid`);
         if (!grid) return;
-        const zones = computeFitZones();
-        grid.innerHTML = zones.map(function (z) {
-          return `
-            <div class="fit-zone-pill">
-              <span class="fit-zone-name">${z.name} (${z.measure})</span>
-              <span class="fit-zone-status status-${z.tier}">${z.label}</span>
-            </div>
-          `;
+        grid.innerHTML = [`top`, `bottom`].map(function (cat) {
+          const fit = currentFit(cat);
+          return fit.zones.map(function (z) {
+            return `
+              <div class="fit-zone-pill">
+                <span class="fit-zone-name">${CATEGORY_TITLES[cat]} · ${z.name} (${z.measure} cm)</span>
+                <span class="fit-zone-status status-${z.tier}">${z.label}</span>
+              </div>
+            `;
+          }).join(``);
         }).join(``);
+
+        const cat = appState.activeCategory;
+        const fit = currentFit(cat);
+        if (!fit) {
+          setText(`fit-size-advice`, `Shoes are not sized yet: that needs a foot measurement.`);
+          return;
+        }
+        const lines = [`Showing ${CATEGORY_TITLES[cat].toLowerCase()} in size ${sizeShort(fit.size)}.`];
+        if (fit.recommendation.aboveRange) {
+          lines.push(`Your measurements are above this size chart, so even the largest size will be tight.`);
+        }
+        [[-1, `down`], [1, `up`]].forEach(function (step) {
+          const change = sizing.neighbourChange(appState.body, cat, appState.outfit[cat], fit.size, step[0]);
+          if (!change) return;
+          const detail = change.changes.length
+            ? change.changes.map(function (c) { return `${c.name.toLowerCase()} becomes ${c.label.toLowerCase()}`; }).join(`, `)
+            : `the fit stays about the same`;
+          lines.push(`Size ${step[1]} to ${sizeShort(change.size)}: ${detail}.`);
+        });
+        setText(`fit-size-advice`, lines.join(` `));
       }
 
       function refreshOutfitStudio() {
@@ -1729,6 +1720,33 @@
         const formSel = document.getElementById(`garment-formality-select`);
         if (cutSel) cutSel.value = activeItem.cut;
         if (formSel) formSel.value = activeItem.formality;
+
+        const fit = currentFit(cat);
+        const chipRow = document.getElementById(`size-chip-row`);
+        if (chipRow) {
+          chipRow.hidden = !fit;
+          chipRow.innerHTML = fit ? [`auto`].concat(sizing.SIZES).map(function (size) {
+            const isRecommended = size === fit.recommendation.size;
+            const pressed = appState.sizes[cat] === size;
+            const text = size === `auto` ? `Auto (${sizeShort(fit.recommendation.size)})` : sizeShort(size) + (isRecommended ? ` ★` : ``);
+            const label = size === `auto`
+              ? `Automatic size, currently ${sizeShort(fit.recommendation.size)}`
+              : `Size ${sizeShort(size)}${isRecommended ? `, recommended` : ``}`;
+            return `<button type="button" class="btn-chip${pressed ? ` active` : ``}" aria-pressed="${pressed}" aria-label="${label}" onclick="setGarmentSize('${size}')">${text}</button>`;
+          }).join(``) : ``;
+        }
+        setText(`size-chip-note`, fit
+          ? `★ = recommended (${fit.recommendation.confidence.toLowerCase()}). Choose a size to see how it fits.`
+          : `Shoes are not sized yet: that needs a foot measurement.`);
+
+        const brand = fit ? sizing.getBrandChart(cat) : null;
+        setText(`brand-chart-status`, !fit
+          ? `Brand size charts apply to tops and bottoms.`
+          : brand
+            ? `${CATEGORY_TITLES[cat]} sizes use "${brand.name}" (this session only).`
+            : `${CATEGORY_TITLES[cat]} sizes use the standard chart. Import a brand chart (JSON) to use its measurements.`);
+        const brandReset = document.getElementById(`brand-chart-reset`);
+        if (brandReset) brandReset.hidden = !brand;
 
         const wGrid = document.getElementById(`wardrobe-grid`);
         if (wGrid) {
@@ -1989,6 +2007,8 @@
         }
         appState.sizeSystem = system;
         refreshKpisAndScorecard();
+        refreshFitMapPanel();
+        refreshOutfitStudio();
         schedulePersist();
       };
 
@@ -2093,6 +2113,47 @@
       window.selectGarmentCategory = function selectGarmentCategory(cat) {
         appState.activeCategory = cat;
         refreshOutfitStudio();
+        refreshFitMapPanel();
+      };
+
+      window.setGarmentSize = function setGarmentSize(size) {
+        const cat = appState.activeCategory;
+        if (cat === `shoes` || (size !== `auto` && !sizing.SIZES.includes(size))) return;
+        appState.sizes[cat] = size;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      window.handleBrandChartImport = async function handleBrandChartImport(event) {
+        const input = event.target;
+        const file = input.files && input.files[0];
+        input.value = ``;
+        if (!file) return;
+        if (file.size > 100 * 1024) {
+          setText(`brand-chart-status`, `Choose a size chart file smaller than 100 KB.`);
+          return;
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(await file.text());
+        } catch {
+          setText(`brand-chart-status`, `This file is not valid JSON. Check the size chart format and try again.`);
+          return;
+        }
+        const result = sizing.validateBrandChart(parsed);
+        if (result.error) {
+          setText(`brand-chart-status`, result.error);
+          return;
+        }
+        sizing.setBrandChart(result.chart);
+        appState.activeCategory = result.chart.category;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      window.resetBrandChart = function resetBrandChart() {
+        sizing.clearBrandChart(appState.activeCategory);
+        refreshAllViews();
       };
 
       window.selectWardrobeItem = function selectWardrobeItem(cat, id) {
@@ -2926,6 +2987,12 @@
             if (saved.body) appState.body = Object.assign({}, BODY_DEFAULTS, saved.body);
             if (saved.outfit) appState.outfit = Object.assign({}, appState.outfit, saved.outfit);
             if (Object.prototype.hasOwnProperty.call(SIZE_SYSTEMS, saved.sizeSystem)) appState.sizeSystem = saved.sizeSystem;
+            if (saved.sizes) {
+              Object.keys(appState.sizes).forEach(function (cat) {
+                const size = saved.sizes[cat];
+                if (size === `auto` || sizing.SIZES.includes(size)) appState.sizes[cat] = size;
+              });
+            }
             if (typeof saved.fitMapEnabled === `boolean`) appState.fitMapEnabled = saved.fitMapEnabled;
             if (typeof saved.wireframeEnabled === `boolean`) appState.wireframeEnabled = saved.wireframeEnabled;
             if (saved.webcamFilters) appState.webcamFilters = Object.assign({}, appState.webcamFilters, saved.webcamFilters);

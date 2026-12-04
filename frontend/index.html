@@ -155,8 +155,8 @@
                   <option value="international">Intl</option>
                 </select>
               </div>
-              <div class="figure-value" id="kpi-size-profile">10 / M</div>
-              <div class="figure-caption" id="kpi-ease-note">Tailored ease across chest &amp; waist</div>
+              <div class="figure-value" id="kpi-size-profile" title="Top · Bottom">10 · 10</div>
+              <div class="figure-caption" id="kpi-ease-note">Top: high confidence · Bottom: high confidence</div>
             </div>
             <div class="tile figure">
               <div class="figure-label">Torso-to-leg ratio</div>
@@ -408,21 +408,38 @@
                 </select>
               </div>
             </div>
+
+            <!-- Size picker & brand size chart for the selected item -->
+            <div class="size-picker">
+              <span class="size-picker-label" id="size-picker-label">Size</span>
+              <div class="preset-row size-chip-row" id="size-chip-row" role="group" aria-labelledby="size-picker-label">
+                <!-- Populated dynamically -->
+              </div>
+              <p class="tile-subtitle" id="size-chip-note"></p>
+              <div class="brand-chart-import">
+                <label for="brand-chart-input">Import a brand size chart (.json)</label>
+                <input type="file" id="brand-chart-input" accept=".json,application/json" onchange="handleBrandChartImport(event)">
+                <p class="tile-subtitle" id="brand-chart-status" role="status" aria-live="polite"></p>
+                <button type="button" class="link-more" id="brand-chart-reset" onclick="resetBrandChart()" hidden>Use the standard chart</button>
+              </div>
+            </div>
           </div>
           </div>
           <div class="fit-map-panel">
             <div class="fit-map-header">
               <strong>Fit Map</strong>
               <div class="fit-legend">
-                <span><span class="legend-dot dot-ideal"></span>Ideal ease (+3 to +10 cm)</span>
-                <span><span class="legend-dot dot-snug"></span>Snug (0 to +2 cm)</span>
-                <span><span class="legend-dot dot-tight"></span>Tight (&lt; 0 cm)</span>
-                <span><span class="legend-dot dot-relaxed"></span>Relaxed (+11 cm+)</span>
+                <span><span class="legend-dot dot-ideal"></span>Ideal room</span>
+                <span><span class="legend-dot dot-snug"></span>Snug</span>
+                <span><span class="legend-dot dot-tight"></span>Tight / short</span>
+                <span><span class="legend-dot dot-relaxed"></span>Relaxed / long</span>
               </div>
             </div>
             <div class="fit-zones-grid" id="fit-zones-grid">
               <!-- Populated dynamically -->
             </div>
+            <p class="score-insight" id="fit-size-advice" aria-live="polite"></p>
+            <p class="tile-subtitle fit-map-note">Room = garment minus body measurement. The ideal amount differs per area, e.g. 0–3 cm at the shoulders, 4–14 cm at the chest.</p>
           </div>
         </div>
       </div>
@@ -774,6 +791,7 @@
 
 
   <script src="/api.js" defer></script>
+  <script src="/sizing.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -1022,6 +1022,45 @@
       background: var(--surface-container);
     }
 
+    .size-picker {
+      display: grid;
+      gap: var(--space-xs);
+      margin-top: var(--space-md);
+    }
+
+    .size-picker-label,
+    .brand-chart-import label {
+      color: var(--on-surface);
+      font-size: var(--label-size);
+      font-weight: 600;
+    }
+
+    .size-chip-row { margin-bottom: 0; }
+
+    .size-picker .tile-subtitle,
+    .fit-map-panel .tile-subtitle,
+    .fit-map-panel .score-insight { margin: 0; }
+
+    .brand-chart-import {
+      display: grid;
+      gap: var(--space-xs);
+      padding-top: var(--space-sm);
+      border-top: 1px solid var(--outline);
+      justify-items: start;
+    }
+
+    .brand-chart-import input {
+      width: 100%;
+      min-width: 0;
+      color: var(--on-surface-variant);
+      font-size: var(--label-size);
+    }
+
+    .size-chip-row[hidden],
+    .brand-chart-import .link-more[hidden] {
+      display: none;
+    }
+
     .garment-3d-viewer[hidden] {
       display: none;
     }
