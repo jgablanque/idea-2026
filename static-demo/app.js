@@ -1681,25 +1681,15 @@
         return { score: score, locked: score >= 80, preset: preset, instruction: instruction };
       }
 
-      function drawVideoCover(ctx, video, width, height) {
+      function drawVideoContain(ctx, video, width, height) {
         const sourceWidth = video.videoWidth;
         const sourceHeight = video.videoHeight;
         if (!sourceWidth || !sourceHeight) return;
 
-        const sourceRatio = sourceWidth / sourceHeight;
-        const targetRatio = width / height;
-        let sourceX = 0;
-        let sourceY = 0;
-        let cropWidth = sourceWidth;
-        let cropHeight = sourceHeight;
-        if (sourceRatio > targetRatio) {
-          cropWidth = sourceHeight * targetRatio;
-          sourceX = (sourceWidth - cropWidth) / 2;
-        } else {
-          cropHeight = sourceWidth / targetRatio;
-          sourceY = (sourceHeight - cropHeight) / 2;
-        }
-        ctx.drawImage(video, sourceX, sourceY, cropWidth, cropHeight, 0, 0, width, height);
+        const scale = Math.min(width / sourceWidth, height / sourceHeight);
+        const drawWidth = sourceWidth * scale;
+        const drawHeight = sourceHeight * scale;
+        ctx.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
       }
 
       function renderArViewfinder() {
@@ -1895,7 +1885,9 @@
           ctx.clearRect(0, 0, arCanvas.width, arCanvas.height);
           const video = document.getElementById(`ar-camera-video`);
           if (arCameraStream && video && video.readyState >= 2) {
-            drawVideoCover(ctx, video, arCanvas.width, arCanvas.height);
+            ctx.fillStyle = getTokenColor(`--viewport-bg`);
+            ctx.fillRect(0, 0, arCanvas.width, arCanvas.height);
+            drawVideoContain(ctx, video, arCanvas.width, arCanvas.height);
           }
           ctx.drawImage(srcAr, 0, 0, arCanvas.width, arCanvas.height);
         }
@@ -3305,6 +3297,7 @@
             audio: false,
             video: {
               facingMode: { ideal: `user` },
+              aspectRatio: { ideal: 9 / 16 },
             }
           });
           if (requestToken !== arCameraRequestToken || document.hidden || appState.activeTab !== `ar-coach`) {
