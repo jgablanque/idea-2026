@@ -79,19 +79,19 @@
         activeTab: `fitting`,
         body: Object.assign({}, BODY_DEFAULTS),
         activeCategory: `top`,
-        outfit: {
-          top:    Object.assign({}, WARDROBE.top[0]),
-          bottom: Object.assign({}, WARDROBE.bottom[0]),
-          shoes:  Object.assign({}, WARDROBE.shoes[0])
-        },
+        // null = nothing worn in that slot (the mannequin keeps its underwear on)
+        outfit: { top: null, bottom: null, shoes: null },
         sizeSystem: `uk`,
+        sizes: { top: `auto`, bottom: `auto`, shoes: `auto` },
+        mannequin: { bodyType: `female`, skinTone: 2, hair: `bob` },
         fitMapEnabled: false,
         wireframeEnabled: false,
         webcamFilters: {
           hearts: false,
           distort: false,
           glow: false,
-          vintage: false
+          vintage: false,
+          dog: false
         },
         distortStrength: `playful`,
         arState: {
@@ -164,80 +164,71 @@
         return val || `#171717`;
       }
 
-      function computeFitZones() {
-        const b = appState.body;
-        const topCutBonus = { slim: 2, tailored: 5, relaxed: 10, oversized: 16 }[appState.outfit.top.cut] || 5;
-        const botCutBonus = { slim: 1, tailored: 4, relaxed: 9, oversized: 15 }[appState.outfit.bottom.cut] || 4;
+      const sizing = window.beYouSizing;
+      const CATEGORY_TITLES = { top: `Top`, bottom: `Bottom`, shoes: `Shoes` };
+      const CATEGORY_PLURALS = { top: `tops`, bottom: `bottoms`, shoes: `shoes` };
 
-        // Baseline garment block derived from standard UK 10/M reference
-        const massExtra = (b.weight - 68) * 0.35;
-        const chestEst = Math.round(88 + (b.shoulderWidth - 44) * 1.4 + massExtra);
+      const OUTFIT_CATEGORIES = [`top`, `bottom`, `shoes`];
+      const UNDERWEAR_HEX = `#cfc5ba`;
 
-        const zones = [
-          {
-            name: `Shoulders`,
-            ease: Math.round((44 + topCutBonus * 0.45) - b.shoulderWidth + 2),
-            measure: `${b.shoulderWidth} cm`
-          },
-          {
-            name: `Chest`,
-            ease: Math.round((92 + topCutBonus) - chestEst),
-            measure: `${chestEst} cm`
-          },
-          {
-            name: `Waist`,
-            ease: Math.round((76 + (topCutBonus + botCutBonus) * 0.5) - b.waistGirth),
-            measure: `${b.waistGirth} cm`
-          },
-          {
-            name: `Hips`,
-            ease: Math.round((98 + botCutBonus) - b.hipWidth),
-            measure: `${b.hipWidth} cm`
-          },
-          {
-            name: `Inseam drip`,
-            ease: Math.round(6 + ((b.height - b.torsoLength) / b.height - 0.70) * 40 + botCutBonus * 0.3),
-            measure: `${Math.round(b.height * 0.46 - (b.torsoLength - 51) * 0.5)} cm`
-          }
-        ];
-
-        return zones.map(function (z) {
-          let tier = `ideal`;
-          let label = `Ideal ease`;
-          if (z.ease < 0) {
-            tier = `tight`;
-            label = `Tight (${z.ease} cm)`;
-          } else if (z.ease <= 2) {
-            tier = `snug`;
-            label = `Snug (+${z.ease} cm)`;
-          } else if (z.ease >= 11) {
-            tier = `relaxed`;
-            label = `Relaxed (+${z.ease} cm)`;
-          } else {
-            tier = `ideal`;
-            label = `Ideal (+${z.ease} cm)`;
-          }
-          return { name: z.name, ease: z.ease, measure: z.measure, tier: tier, label: label };
-        });
+      function wornItems() {
+        return OUTFIT_CATEGORIES.map(function (cat) { return appState.outfit[cat]; }).filter(Boolean);
       }
 
+      // Colour a 2D drawing uses for a slot: the garment, or underwear when nothing is worn.
+      function slotHex(cat) {
+        return appState.outfit[cat] ? appState.outfit[cat].hex : UNDERWEAR_HEX;
+      }
+
+      // Fit of one garment at its selected size ('auto' = recommended).
+      // Null when nothing is worn there, and for shoes (no foot input yet).
+      function currentFit(cat, garment) {
+        if (garment === undefined) garment = appState.outfit[cat];
+        if (!garment) return null;
+        const recommendation = sizing.recommendSize(appState.body, cat, garment);
+        if (!recommendation) return null;
+        const choice = appState.sizes[cat];
+        const size = sizing.SIZES.includes(choice) ? choice : recommendation.size;
+        return {
+          recommendation: recommendation,
+          size: size,
+          zones: sizing.fitGarment(appState.body, cat, garment, size)
+        };
+      }
+
+      function zoneIndex(fit) {
+        const map = {};
+        if (fit) fit.zones.forEach(function (z) { map[z.key] = z; });
+        return map;
+      }
+
+      // Size label in the selected sizing system, e.g. "10" (UK) or "M" (Intl).
+      function sizeShort(size) {
+        const system = SIZE_SYSTEMS[appState.sizeSystem] ? appState.sizeSystem : `uk`;
+        return SIZE_SYSTEMS[system][sizing.SIZES.indexOf(size)];
+      }
+
+      // Scores the worn items; null when fewer than two are worn.
       function computeStyleScorecard() {
+        const items = wornItems();
+        if (items.length < 2) return null;
         const top = appState.outfit.top;
         const bot = appState.outfit.bottom;
-        const shoe = appState.outfit.shoes;
 
-        const c1 = rgbToHsl.apply(null, Object.values(hexToRgb(top.hex)));
-        const c2 = rgbToHsl.apply(null, Object.values(hexToRgb(bot.hex)));
-        const c3 = rgbToHsl.apply(null, Object.values(hexToRgb(shoe.hex)));
+        const colours = items.map(function (item) { return rgbToHsl.apply(null, Object.values(hexToRgb(item.hex))); });
 
         // Colour harmony: neutrals (s < 22) harmonize effortlessly; saturated hues check hue distance
-        const satCount = [c1, c2, c3].filter(function (c) { return c.s > 22; }).length;
-        const hueDiff = Math.min(Math.abs(c1.h - c2.h), 360 - Math.abs(c1.h - c2.h));
+        const saturated = colours.filter(function (c) { return c.s > 22; });
+        const satCount = saturated.length;
+        const hueDiff = satCount >= 2
+          ? Math.min(Math.abs(saturated[0].h - saturated[1].h), 360 - Math.abs(saturated[0].h - saturated[1].h))
+          : 0;
         let colourScore = 92;
         let colourNote = `Balanced neutral anchor with cohesive tonal contrast.`;
 
         if (satCount === 0) {
-          const lumSpread = Math.max(c1.l, c2.l, c3.l) - Math.min(c1.l, c2.l, c3.l);
+          const lightness = colours.map(function (c) { return c.l; });
+          const lumSpread = Math.max.apply(null, lightness) - Math.min.apply(null, lightness);
           colourScore = lumSpread >= 20 ? 95 : 86;
           colourNote = lumSpread >= 20
             ? `Clean tonal contrast across monochrome and earth neutrals.`
@@ -256,14 +247,17 @@
           colourNote = `Competing mid-saturation hues — swap one garment to a neutral anchor to raise harmony.`;
         }
 
-        // Silhouette proportion score
+        // Silhouette proportion score (needs a top and a bottom)
         const b = appState.body;
         const legRatio = 1 - (b.torsoLength / b.height);
         const shoulderHipRatio = b.shoulderWidth / (b.hipWidth * 0.38);
         let silScore = 88;
         let silNote = `Balanced upper-to-lower garment volume.`;
 
-        if ((top.cut === `tailored` || top.cut === `slim`) && (bot.cut === `oversized` || bot.cut === `relaxed`)) {
+        if (!top || !bot) {
+          silScore = null;
+          silNote = `Wear a top and a bottom to judge the silhouette.`;
+        } else if ((top.cut === `tailored` || top.cut === `slim`) && (bot.cut === `oversized` || bot.cut === `relaxed`)) {
           silScore = 94;
           silNote = `Fitted or tailored upper cut balances wide lower drip, elongating the leg line.`;
         } else if (top.cut === `oversized` && bot.cut === `slim`) {
@@ -281,23 +275,26 @@
 
         // Formality matching
         const formRank = { active: 1, casual: 2, 'smart-casual': 3, formal: 4 };
-        const ranks = [formRank[top.formality] || 3, formRank[bot.formality] || 3, formRank[shoe.formality] || 3];
-        const spread = Math.max.apply(null, ranks) - Math.min.apply(null, ranks);
+        const ranked = items.map(function (item) { return { item: item, rank: formRank[item.formality] || 3 }; })
+          .sort(function (x, y) { return x.rank - y.rank; });
+        const spread = ranked[ranked.length - 1].rank - ranked[0].rank;
         let formScore = 94;
-        let formNote = `All three pieces align cleanly within a unified dress register.`;
+        let formNote = `All pieces align cleanly within a unified dress register.`;
 
         if (spread === 0) {
           formScore = 96;
-          formNote = `Cohesive ${top.formality.replace(`-`, ` `)} dress code from top to footwear.`;
+          formNote = `Cohesive ${items[0].formality.replace(`-`, ` `)} dress code across every piece.`;
         } else if (spread === 1) {
           formScore = 89;
           formNote = `High-low crossover works well — relaxed contrast adds modern polish.`;
         } else {
           formScore = 72;
-          formNote = `Formality gap detected (${top.formality} vs ${shoe.formality}) — swap footwear or outerwear to unify.`;
+          formNote = `Formality gap detected (${ranked[0].item.name}: ${ranked[0].item.formality} vs ${ranked[ranked.length - 1].item.name}: ${ranked[ranked.length - 1].item.formality}) — swap one of them to unify.`;
         }
 
-        const overall = Math.round(colourScore * 0.35 + silScore * 0.35 + formScore * 0.30);
+        const overall = silScore === null
+          ? Math.round(colourScore * 0.5 + formScore * 0.5)
+          : Math.round(colourScore * 0.35 + silScore * 0.35 + formScore * 0.30);
         return {
           overall: overall,
           colour: { score: colourScore, note: colourNote },
@@ -326,11 +323,14 @@
       let fallback2dCtx = null;
       let mannequinAnimId = null;
 
-      function easeToColor(ease) {
-        if (ease < 0) return new THREE.Color(getTokenColor(`--error`));
-        if (ease <= 2) return new THREE.Color(getTokenColor(`--warning`));
-        if (ease >= 11) return new THREE.Color(getTokenColor(`--primary`));
-        return new THREE.Color(getTokenColor(`--positive`));
+      const TIER_TOKENS = { tight: `--error`, snug: `--warning`, relaxed: `--primary`, ideal: `--positive` };
+      function tierColor(zone, fallback) {
+        return zone ? new THREE.Color(getTokenColor(TIER_TOKENS[zone.tier])) : fallback;
+      }
+
+      // Radial room (m) a girth zone adds around the body; tight garments hug the body.
+      function girthSpread(zone) {
+        return zone ? Math.max(0.002, zone.ease / (2 * Math.PI * 100)) : 0.016;
       }
 
       function buildLoftedGeometry(rings, radialSegs) {
@@ -521,6 +521,7 @@
 
             threeCtx = { container: container, renderer: renderer, scene: scene, camera: camera, grid: grid, rootGroup: rootGroup };
             rebuild3DMannequin();
+            loadRealMannequin();
 
           } catch (e) {
             threeCtx = null;
@@ -550,10 +551,61 @@
         });
 
         bindViewportInteractions(container);
+        bindWardrobePreview();
         start3DLoop();
       }
 
+      let realMannequin = null;
+      let wardrobePreview = null; // { cat, item } shown on hover/focus, not worn
+      let mannequinDirty = false;
+
+      // Rebuilds are coalesced to at most one per animation frame (see start3DLoop).
       function rebuild3DMannequin() {
+        mannequinDirty = true;
+      }
+
+      function loadRealMannequin() {
+        if (!window.beYouMannequin || !window.GLTFLoader || !threeCtx) return;
+        const status = document.getElementById(`mannequin-loading`);
+        if (status) status.hidden = false;
+        window.beYouMannequin.load(THREE, window.GLTFLoader, `assets/mannequin.glb`, `assets/mannequin.json`, function (fraction) {
+          if (status) status.textContent = `Loading mannequin… ${Math.round(fraction * 100)}%`;
+        }).then(function (mannequin) {
+          realMannequin = mannequin;
+          threeCtx.scene.add(mannequin.group);
+          rebuild3DMannequin();
+          if (status) status.hidden = true;
+        }).catch(function (error) {
+          console.error(`The realistic mannequin could not load; showing the simple one.`, error);
+          if (status) {
+            status.textContent = `Showing the simple mannequin: the realistic one could not load.`;
+            setTimeout(function () { status.hidden = true; }, 5000);
+          }
+        });
+      }
+
+      function mannequinParams() {
+        const upload = function (cat) { return sessionUploads[cat] ? sessionUploads[cat].texture : null; };
+        const previewed = function (cat) { return Boolean(wardrobePreview && wardrobePreview.cat === cat); };
+        const outfit = Object.assign({}, appState.outfit);
+        if (wardrobePreview) outfit[wardrobePreview.cat] = wardrobePreview.item;
+        return {
+          body: appState.body,
+          bust: sizing.bodyMeasures(appState.body).chest,
+          bodyType: appState.mannequin.bodyType,
+          skinTone: appState.mannequin.skinTone,
+          hair: appState.mannequin.hair,
+          outfit: outfit,
+          fit: { top: zoneIndex(currentFit(`top`, outfit.top)), bottom: zoneIndex(currentFit(`bottom`, outfit.bottom)) },
+          textures: { top: previewed(`top`) ? null : upload(`top`), bottom: previewed(`bottom`) ? null : upload(`bottom`), shoes: previewed(`shoes`) ? null : upload(`shoes`) },
+          fitMap: appState.fitMapEnabled,
+          wireframe: appState.wireframeEnabled,
+          colorForZone: function (zone, fallback) { return appState.fitMapEnabled ? tierColor(zone, fallback) : fallback; },
+          loft: function (rings) { return buildLoftedGeometry(smoothRings(rings), 28); }
+        };
+      }
+
+      function buildMannequinNow() {
         if (!threeCtx) return;
         const root = threeCtx.rootGroup;
         while (root.children.length > 0) {
@@ -563,10 +615,27 @@
           root.remove(child);
         }
 
+        if (realMannequin) {
+          try {
+            realMannequin.update(mannequinParams());
+            return;
+          } catch (error) {
+            console.error(`The realistic mannequin failed to update; showing the simple one.`, error);
+            threeCtx.scene.remove(realMannequin.group);
+            realMannequin.dispose();
+            realMannequin = null;
+          }
+        }
+
         const b = appState.body;
-        const fitZones = computeFitZones();
-        const zoneMap = {};
-        fitZones.forEach(function (z) { zoneMap[z.name] = z; });
+        const topZ = zoneIndex(currentFit(`top`));
+        const botZ = zoneIndex(currentFit(`bottom`));
+        // Simple mannequin: empty slots are drawn as underwear-coloured basics.
+        const dressed = {
+          top: appState.outfit.top || { hex: UNDERWEAR_HEX, cut: `slim`, styleType: `tee` },
+          bottom: appState.outfit.bottom || { hex: UNDERWEAR_HEX, cut: `slim`, styleType: `straight` },
+          shoes: appState.outfit.shoes || { hex: getTokenColor(`--mannequin-skin`), styleType: `loafer` }
+        };
 
         const hScale = b.height / 174;
         const massFactor = Math.sqrt(b.weight / 68);
@@ -593,25 +662,28 @@
 
         const skinCol = new THREE.Color(getTokenColor(`--mannequin-skin`));
         const jointCol = new THREE.Color(getTokenColor(`--mannequin-joint`));
-        const topCol = new THREE.Color(appState.outfit.top.hex);
-        const botCol = new THREE.Color(appState.outfit.bottom.hex);
-        const shoeCol = new THREE.Color(appState.outfit.shoes.hex);
+        const topCol = new THREE.Color(dressed.top.hex);
+        const botCol = new THREE.Color(dressed.bottom.hex);
+        const shoeCol = new THREE.Color(dressed.shoes.hex);
 
         const useFitMap = appState.fitMapEnabled;
         const useWire = appState.wireframeEnabled;
 
-        // Torso / Top garment loft
-        const topCutSpread = { slim: 0.008, tailored: 0.016, relaxed: 0.028, oversized: 0.042 }[appState.outfit.top.cut] || 0.016;
-        const colShoulder = useFitMap ? easeToColor(zoneMap.Shoulders.ease) : topCol;
-        const colChest = useFitMap ? easeToColor(zoneMap.Chest.ease) : topCol;
-        const colWaist = useFitMap ? easeToColor(zoneMap.Waist.ease) : topCol;
-        const colHip = useFitMap ? easeToColor(zoneMap.Hips.ease) : botCol;
+        // Torso / Top garment loft: garment room follows the fit at the selected size
+        const topWaistSpread = girthSpread(topZ.waist);
+        const topChestSpread = girthSpread(topZ.chest);
+        const shoulderSpread = topZ.shoulders ? Math.max(0.002, topZ.shoulders.ease / 200) : 0.011;
+        const colShoulder = useFitMap ? tierColor(topZ.shoulders, topCol) : topCol;
+        const colChest = useFitMap ? tierColor(topZ.chest, topCol) : topCol;
+        const colWaist = useFitMap ? tierColor(topZ.waist, topCol) : topCol;
+        const colHip = useFitMap ? tierColor(botZ.hips, botCol) : botCol;
+        const colBotWaist = useFitMap ? tierColor(botZ.waist, botCol) : botCol;
 
         const torsoRings = [
-          { y: hipY - 0.03, rx: hipRx + topCutSpread * 0.6, rz: hipRz + topCutSpread * 0.5, color: useFitMap ? colHip : topCol },
-          { y: waistY,      rx: waistRx + topCutSpread,      rz: waistRz + topCutSpread * 0.85, color: colWaist },
-          { y: chestY,      rx: chestRx + topCutSpread,      rz: chestRz + topCutSpread * 0.85, color: colChest },
-          { y: shoulderY,   rx: shoulderRx + topCutSpread * 0.7, rz: 0.088 * massFactor, color: colShoulder },
+          { y: hipY - 0.03, rx: hipRx + topWaistSpread * 0.6, rz: hipRz + topWaistSpread * 0.5, color: colWaist },
+          { y: waistY,      rx: waistRx + topWaistSpread,      rz: waistRz + topWaistSpread * 0.85, color: colWaist },
+          { y: chestY,      rx: chestRx + topChestSpread,      rz: chestRz + topChestSpread * 0.85, color: colChest },
+          { y: shoulderY,   rx: shoulderRx + shoulderSpread, rz: 0.088 * massFactor, color: colShoulder },
           { y: neckY - 0.01, rx: 0.056 * massFactor,         rz: 0.052 * massFactor, color: skinCol }
         ];
 
@@ -644,9 +716,9 @@
         root.add(headMesh);
 
         // Arms (dynamic shoulder anchor & sleeve coverage)
-        const armRadiusUpper = 0.046 * massFactor + topCutSpread * 0.5;
+        const armRadiusUpper = 0.046 * massFactor + topChestSpread * 0.5;
         const armRadiusWrist = 0.030 * massFactor;
-        const sleeveEndFactor = appState.outfit.top.styleType === `tee` ? 0.42 : 0.88;
+        const sleeveEndFactor = dressed.top.styleType === `tee` ? 0.42 : 0.88;
         const armLen = 0.54 * hScale;
 
         [-1, 1].forEach(function (side) {
@@ -682,8 +754,11 @@
         });
 
         // Bottom Garment (Skirt vs Trousers)
-        const botCutSpread = { slim: 0.008, tailored: 0.020, relaxed: 0.038, oversized: 0.062 }[appState.outfit.bottom.cut] || 0.024;
-        const colInseam = useFitMap ? easeToColor(zoneMap[`Inseam drip`].ease) : botCol;
+        // Leg shape still follows the cut (no thigh/knee measurements); waist and hips follow the fit.
+        const botCutSpread = { slim: 0.008, tailored: 0.020, relaxed: 0.038, oversized: 0.062 }[dressed.bottom.cut] || 0.024;
+        const hipSpread = girthSpread(botZ.hips);
+        const botWaistSpread = girthSpread(botZ.waist);
+        const colInseam = useFitMap ? tierColor(botZ.inseam, colHip) : botCol;
         const hasBotTex = Boolean(sessionUploads.bottom && sessionUploads.bottom.texture && !useFitMap);
         const botMatOpts = {
           vertexColors: !hasBotTex,
@@ -698,12 +773,12 @@
           botMatOpts.color = new THREE.Color(0xffffff);
         }
 
-        if (appState.outfit.bottom.styleType === `skirt`) {
+        if (dressed.bottom.styleType === `skirt`) {
           const skirtHemY = kneeY - 0.14;
           const skirtRings = [
             { y: skirtHemY, rx: hipRx + botCutSpread * 1.6, rz: hipRz + botCutSpread * 1.4, color: colInseam },
-            { y: hipY - 0.02, rx: hipRx + 0.014, rz: hipRz + 0.012, color: colHip },
-            { y: waistY - 0.02, rx: waistRx + 0.010, rz: waistRz + 0.010, color: colHip }
+            { y: hipY - 0.02, rx: hipRx + hipSpread, rz: hipRz + hipSpread * 0.86, color: colHip },
+            { y: waistY - 0.02, rx: waistRx + botWaistSpread, rz: waistRz + botWaistSpread, color: colBotWaist }
           ];
           const skirtMesh = new THREE.Mesh(buildLoftedGeometry(smoothRings(skirtRings), 28), new THREE.MeshStandardMaterial(botMatOpts));
           root.add(skirtMesh);
@@ -720,16 +795,16 @@
         } else {
           // Pelvic bridge + Two parametric trouser legs
           const pelvisRings = [
-            { y: hipY - 0.10, rx: hipRx + botCutSpread * 0.4, rz: hipRz + botCutSpread * 0.4, color: colHip },
-            { y: hipY,        rx: hipRx + 0.015, rz: hipRz + 0.014, color: colHip },
-            { y: waistY - 0.02, rx: waistRx + 0.012, rz: waistRz + 0.010, color: colHip }
+            { y: hipY - 0.10, rx: hipRx + hipSpread * 0.8, rz: hipRz + hipSpread * 0.7, color: colHip },
+            { y: hipY,        rx: hipRx + hipSpread, rz: hipRz + hipSpread * 0.9, color: colHip },
+            { y: waistY - 0.02, rx: waistRx + botWaistSpread, rz: waistRz + botWaistSpread * 0.85, color: colBotWaist }
           ];
           const pelvisMesh = new THREE.Mesh(buildLoftedGeometry(smoothRings(pelvisRings), 24), new THREE.MeshStandardMaterial(botMatOpts));
           root.add(pelvisMesh);
 
           const thighRx = 0.078 * massFactor + botCutSpread * 0.7;
           const kneeRx = 0.062 * massFactor + botCutSpread * 0.85;
-          const ankleRx = appState.outfit.bottom.styleType === `wide`
+          const ankleRx = dressed.bottom.styleType === `wide`
             ? 0.072 * massFactor + botCutSpread * 1.1
             : 0.046 * massFactor + botCutSpread * 0.55;
 
@@ -764,7 +839,7 @@
             wireframe: useWire,
             transparent: false
           });
-          const shoeHeight = appState.outfit.shoes.styleType === `boot` ? 0.14 : 0.065;
+          const shoeHeight = dressed.shoes.styleType === `boot` ? 0.14 : 0.065;
           const shoeBody = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), shoeMat);
           shoeBody.scale.set(0.052, shoeHeight * 0.58, 0.13);
           shoeBody.position.set(side * (hipRx * 0.53), shoeHeight * 0.5, 0.07);
@@ -843,6 +918,10 @@
           if (telemetry) telemetry.textContent = `Azimuth ${deg}° · Zoom ${zoomX}×`;
 
           if (threeCtx) {
+            if (mannequinDirty) {
+              mannequinDirty = false;
+              buildMannequinNow();
+            }
             const lookY = 0.84 * (appState.body.height / 174);
             const sinP = Math.sin(camCtrl.polar);
             threeCtx.camera.position.set(
@@ -898,7 +977,7 @@
         const hiW = Math.max(16, (b.hipWidth * 0.19) * scale * (0.55 + 0.45 * Math.abs(cosA)));
 
         // Bottom
-        ctx.fillStyle = appState.outfit.bottom.hex;
+        ctx.fillStyle = slotHex(`bottom`);
         ctx.beginPath();
         ctx.moveTo(-hiW, -hipPx);
         ctx.lineTo(hiW, -hipPx);
@@ -911,7 +990,7 @@
         ctx.fill();
 
         // Top
-        ctx.fillStyle = appState.outfit.top.hex;
+        ctx.fillStyle = slotHex(`top`);
         ctx.beginPath();
         ctx.moveTo(-shW, -hipPx - torsoPx);
         ctx.lineTo(shW, -hipPx - torsoPx);
@@ -938,9 +1017,50 @@
       let webcamStream = null;
       let usingLiveCam = false;
       let cameraRequestToken = 0;
+      let webcamCaptureQuality = `hd`;
+      let activeWebcamLook = `clear`;
+      let showWebcamLookLabel = false;
+      let webcamLookLabelTimer = null;
       let arCameraStream = null;
       let arCameraRequestToken = 0;
       let arCameraStarting = false;
+      const WEBCAM_LOOKS = {
+        clear: `brightness(1.04) contrast(1.06) saturate(1.08)`,
+        normal: `none`,
+        soft: `brightness(1.05) contrast(0.92) saturate(0.82)`,
+        warm: `sepia(0.14) saturate(1.12)`,
+        cool: `hue-rotate(10deg) saturate(0.96)`,
+        vivid: `contrast(1.12) saturate(1.28)`,
+        bw: `grayscale(1)`
+      };
+      const WEBCAM_LOOK_ORDER = Object.keys(WEBCAM_LOOKS);
+      const WEBCAM_LOOK_LABELS = {
+        clear: `Clear`,
+        normal: `Normal`,
+        soft: `Soft`,
+        warm: `Warm`,
+        cool: `Cool`,
+        vivid: `Vivid`,
+        bw: `B&W`
+      };
+      let faceLandmarker = null;
+      let faceLandmarkerPromise = null;
+      let dogFaceLandmarks = null;
+      let dogFaceSourceWidth = 0;
+      let dogFaceSourceHeight = 0;
+      let dogTongueVisible = false;
+      let dogDetectionFailed = false;
+      let lastDogDetectionTime = 0;
+      let lastDogVideoTime = -1;
+      const DOG_PREVIEW_LANDMARKS = [];
+      DOG_PREVIEW_LANDMARKS[10] = { x: 0.5, y: 0.18 };
+      DOG_PREVIEW_LANDMARKS[234] = { x: 0.31, y: 0.39 };
+      DOG_PREVIEW_LANDMARKS[454] = { x: 0.69, y: 0.39 };
+      DOG_PREVIEW_LANDMARKS[1] = { x: 0.5, y: 0.45 };
+      DOG_PREVIEW_LANDMARKS[13] = { x: 0.48, y: 0.56 };
+      DOG_PREVIEW_LANDMARKS[14] = { x: 0.52, y: 0.56 };
+      DOG_PREVIEW_LANDMARKS[61] = { x: 0.45, y: 0.55 };
+      DOG_PREVIEW_LANDMARKS[291] = { x: 0.55, y: 0.55 };
       const webcamParticles = [];
       for (let i = 0; i < 24; i++) {
         webcamParticles.push({
@@ -959,6 +1079,8 @@
       sourceBufferCanvas.width = 480;
       sourceBufferCanvas.height = 270;
       const sourceBufferCtx = sourceBufferCanvas.getContext(`2d`, { willReadFrequently: true });
+      const dogAnalysisCanvas = document.createElement(`canvas`);
+      const dogAnalysisCtx = dogAnalysisCanvas.getContext(`2d`);
       const distortionCanvas = document.createElement(`canvas`);
       const distortionCtx = distortionCanvas.getContext(`2d`);
 
@@ -993,6 +1115,310 @@
         ctx.drawImage(image, sx, sy, sw, sh, 0, 0, targetWidth, targetHeight);
       }
 
+      function renderWebcamEffects(ctx, w, h, sourceCtx, sourceCanvas, t, updateParticles) {
+        const bw = sourceCanvas.width;
+        const bh = sourceCanvas.height;
+        const pixelScale = Math.max(1, w / 960);
+        ctx.clearRect(0, 0, w, h);
+        ctx.save();
+        ctx.filter = WEBCAM_LOOKS[activeWebcamLook] || WEBCAM_LOOKS.clear;
+        if (appState.webcamFilters.distort) {
+          applyFaceDistortion(sourceCtx, ctx, bw, bh, w, h, t);
+        } else {
+          drawImageCover(ctx, sourceCanvas, bw, bh, w, h);
+        }
+        ctx.restore();
+
+        if (appState.webcamFilters.glow) {
+          ctx.save();
+          ctx.globalCompositeOperation = `screen`;
+          const glowGrad = ctx.createRadialGradient(w * 0.5, h * 0.38, 20 * pixelScale, w * 0.5, h * 0.42, w * 0.52);
+          glowGrad.addColorStop(0, `rgba(255, 232, 198, 0.38)`);
+          glowGrad.addColorStop(0.6, `rgba(255, 210, 165, 0.14)`);
+          glowGrad.addColorStop(1, `rgba(0, 0, 0, 0)`);
+          ctx.fillStyle = glowGrad;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+        }
+
+        if (appState.webcamFilters.vintage) {
+          ctx.save();
+          ctx.fillStyle = `rgba(212, 163, 89, 0.22)`;
+          ctx.fillRect(0, 0, w, h);
+          const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.22, w * 0.5, h * 0.5, w * 0.65);
+          vig.addColorStop(0, `rgba(0, 0, 0, 0)`);
+          vig.addColorStop(1, `rgba(24, 16, 8, 0.52)`);
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = `rgba(255, 245, 225, 0.08)`;
+          for (let g = 0; g < 90; g++) {
+            const gx = Math.random() * w;
+            const gy = Math.random() * h;
+            ctx.fillRect(gx, gy, 2 * pixelScale, 2 * pixelScale);
+          }
+          ctx.fillStyle = `rgba(255, 166, 68, 0.85)`;
+          ctx.font = `600 ${16 * pixelScale}px Inter, sans-serif`;
+          ctx.fillText(`03 DEC '26  35MM`, w - 165 * pixelScale, h - 22 * pixelScale);
+          ctx.restore();
+        }
+
+        if (appState.webcamFilters.hearts) {
+          ctx.save();
+          webcamParticles.forEach(function (p) {
+            if (updateParticles) {
+              p.y -= p.speed;
+              if (p.y < -0.1) {
+                p.y = 1.08;
+                p.x = 0.08 + Math.random() * 0.84;
+              }
+            }
+            const px = p.x * w + Math.sin(t + p.phase) * 18 * pixelScale;
+            drawHeart(ctx, px, p.y * h, p.size * pixelScale, `rgba(255, 55, 95, 0.72)`);
+          });
+          ctx.restore();
+        }
+
+        if (appState.webcamFilters.dog && dogFaceLandmarks) {
+          drawDogFaceOverlay(
+            ctx,
+            w,
+            h,
+            dogFaceLandmarks,
+            dogFaceSourceWidth,
+            dogFaceSourceHeight,
+            dogTongueVisible
+          );
+        }
+      }
+
+      function getWebcamCaptureDimensions() {
+        const canvas = document.getElementById(`webcam-canvas`);
+        const video = document.getElementById(`webcam-video`);
+        const maxWidth = webcamCaptureQuality === `max` ? 3840 : 1920;
+        const maxHeight = webcamCaptureQuality === `max` ? 2160 : 1080;
+        const isLiveFrame = Boolean(usingLiveCam && video && video.readyState >= 2 && video.videoWidth && video.videoHeight);
+        const sourceWidth = isLiveFrame ? video.videoWidth : canvas.width;
+        const sourceHeight = isLiveFrame ? video.videoHeight : canvas.height;
+        const targetRatio = canvas.width / canvas.height;
+
+        if (!isLiveFrame) {
+          const height = Math.min(maxHeight, Math.round(maxWidth / targetRatio));
+          return { width: Math.round(height * targetRatio), height: height, isLiveFrame: false };
+        }
+
+        const cropWidth = sourceWidth / sourceHeight > targetRatio ? sourceHeight * targetRatio : sourceWidth;
+        const cropHeight = sourceWidth / sourceHeight > targetRatio ? sourceHeight : sourceWidth / targetRatio;
+        const scale = Math.min(1, maxWidth / cropWidth, maxHeight / cropHeight);
+        return {
+          width: Math.max(1, Math.round(cropWidth * scale)),
+          height: Math.max(1, Math.round(cropHeight * scale)),
+          isLiveFrame: true
+        };
+      }
+
+      function setWebcamError(message) {
+        const feedback = document.getElementById(`webcam-feedback`);
+        if (!feedback) return;
+        feedback.textContent = message;
+        feedback.className = `form-feedback error webcam-feedback`;
+      }
+
+      function clearWebcamFeedback() {
+        const feedback = document.getElementById(`webcam-feedback`);
+        if (!feedback) return;
+        feedback.textContent = ``;
+        feedback.className = `form-feedback webcam-feedback`;
+      }
+
+      function loadDogFaceLandmarker() {
+        if (faceLandmarker) return Promise.resolve(faceLandmarker);
+        if (faceLandmarkerPromise) return faceLandmarkerPromise;
+
+        const visionVersion = `1.3.0`;
+        const visionBaseUrl = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${visionVersion}`;
+        const modelUrl = `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`;
+        faceLandmarkerPromise = import(`${visionBaseUrl}/vision_bundle.mjs`).then(async function (visionTasks) {
+          const vision = await visionTasks.FilesetResolver.forVisionTasks(`${visionBaseUrl}/wasm`);
+          const options = {
+            baseOptions: { modelAssetPath: modelUrl, delegate: `GPU` },
+            runningMode: `VIDEO`,
+            numFaces: 1
+          };
+          try {
+            return await visionTasks.FaceLandmarker.createFromOptions(vision, options);
+          } catch (gpuError) {
+            console.warn(`GPU face tracking is unavailable; trying CPU inference.`, gpuError);
+            options.baseOptions.delegate = `CPU`;
+            return visionTasks.FaceLandmarker.createFromOptions(vision, options);
+          }
+        }).then(function (landmarker) {
+          faceLandmarker = landmarker;
+          dogDetectionFailed = false;
+          return landmarker;
+        }).catch(function (error) {
+          faceLandmarkerPromise = null;
+          throw error;
+        });
+        return faceLandmarkerPromise;
+      }
+
+      function requestDogFaceLandmarker() {
+        if (!appState.webcamFilters.dog || !usingLiveCam) return;
+        dogDetectionFailed = false;
+        loadDogFaceLandmarker().catch(function (error) {
+          if (!appState.webcamFilters.dog) return;
+          dogDetectionFailed = true;
+          setWebcamError(`Dog effect could not load. Check your internet connection and try again.`);
+          console.error(`The Dog effect face tracker failed to load.`, error);
+        });
+      }
+
+      function measureLandmarkDistance(first, second) {
+        return Math.hypot(first.x - second.x, first.y - second.y);
+      }
+
+      function updateDogFaceLandmarks(video, timestamp) {
+        if (!appState.webcamFilters.dog || !usingLiveCam || !faceLandmarker || dogDetectionFailed) {
+          if (!appState.webcamFilters.dog || !usingLiveCam) {
+            dogFaceLandmarks = null;
+            dogTongueVisible = false;
+          }
+          return;
+        }
+        if (video.readyState < 2 || !video.videoWidth || !video.videoHeight ||
+          timestamp - lastDogDetectionTime < 100 || video.currentTime === lastDogVideoTime) return;
+
+        lastDogDetectionTime = timestamp;
+        lastDogVideoTime = video.currentTime;
+        try {
+          const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+          const analysisWidth = Math.max(1, Math.round(video.videoWidth * scale));
+          const analysisHeight = Math.max(1, Math.round(video.videoHeight * scale));
+          if (dogAnalysisCanvas.width !== analysisWidth || dogAnalysisCanvas.height !== analysisHeight) {
+            dogAnalysisCanvas.width = analysisWidth;
+            dogAnalysisCanvas.height = analysisHeight;
+          }
+          dogAnalysisCtx.drawImage(video, 0, 0, analysisWidth, analysisHeight);
+          const result = faceLandmarker.detectForVideo(dogAnalysisCanvas, timestamp);
+          dogFaceLandmarks = result.faceLandmarks && result.faceLandmarks[0] || null;
+          if (!dogFaceLandmarks) {
+            dogTongueVisible = false;
+            return;
+          }
+          dogFaceSourceWidth = video.videoWidth;
+          dogFaceSourceHeight = video.videoHeight;
+          if (!dogFaceLandmarks[13] || !dogFaceLandmarks[14] || !dogFaceLandmarks[61] || !dogFaceLandmarks[291]) {
+            dogTongueVisible = false;
+            return;
+          }
+          const mouthWidth = measureLandmarkDistance(dogFaceLandmarks[61], dogFaceLandmarks[291]);
+          const mouthGap = measureLandmarkDistance(dogFaceLandmarks[13], dogFaceLandmarks[14]);
+          const openRatio = mouthGap / Math.max(mouthWidth, 0.001);
+          // Hysteresis prevents the tongue from flickering near the mouth-open threshold.
+          dogTongueVisible = dogTongueVisible ? openRatio > 0.1 : openRatio > 0.16;
+        } catch (error) {
+          dogFaceLandmarks = null;
+          dogTongueVisible = false;
+          dogDetectionFailed = true;
+          setWebcamError(`Dog face tracking stopped. Try turning the Dog effect off and on again.`);
+          console.error(`The Dog effect could not track the camera frame.`, error);
+        }
+      }
+
+      function mapDogLandmark(point, width, height, sourceWidth, sourceHeight) {
+        const scale = Math.max(width / sourceWidth, height / sourceHeight);
+        const offsetX = (width - sourceWidth * scale) / 2;
+        const offsetY = (height - sourceHeight * scale) / 2;
+        return {
+          x: (1 - point.x) * sourceWidth * scale + offsetX,
+          y: point.y * sourceHeight * scale + offsetY
+        };
+      }
+
+      function drawDogFaceOverlay(ctx, width, height, landmarks, sourceWidth, sourceHeight, tongueVisible) {
+        if (!landmarks || !landmarks[10] || !landmarks[234] || !landmarks[454] || !landmarks[1]) return;
+        const forehead = mapDogLandmark(landmarks[10], width, height, sourceWidth, sourceHeight);
+        const leftFace = mapDogLandmark(landmarks[234], width, height, sourceWidth, sourceHeight);
+        const rightFace = mapDogLandmark(landmarks[454], width, height, sourceWidth, sourceHeight);
+        const nose = mapDogLandmark(landmarks[1], width, height, sourceWidth, sourceHeight);
+        const faceWidth = measureLandmarkDistance(leftFace, rightFace);
+        if (faceWidth < 12) return;
+
+        const centerX = (leftFace.x + rightFace.x) / 2;
+        const faceAngle = Math.atan2(rightFace.y - leftFace.y, rightFace.x - leftFace.x);
+        ctx.save();
+        ctx.translate(centerX, forehead.y + faceWidth * 0.1);
+        ctx.rotate(faceAngle);
+        [-1, 1].forEach(function (side) {
+          ctx.save();
+          ctx.translate(side * faceWidth * 0.43, 0);
+          ctx.rotate(side * 0.34);
+          const ear = ctx.createLinearGradient(0, -faceWidth * 0.55, 0, faceWidth * 0.22);
+          ear.addColorStop(0, `#a87542`);
+          ear.addColorStop(1, `#5c3821`);
+          ctx.fillStyle = ear;
+          ctx.beginPath();
+          ctx.ellipse(0, -faceWidth * 0.18, faceWidth * 0.2, faceWidth * 0.39, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(222, 155, 151, 0.88)`;
+          ctx.beginPath();
+          ctx.ellipse(-side * faceWidth * 0.015, -faceWidth * 0.2, faceWidth * 0.105, faceWidth * 0.24, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+        ctx.restore();
+
+        const muzzle = ctx.createRadialGradient(nose.x, nose.y - faceWidth * 0.035, 1, nose.x, nose.y, faceWidth * 0.18);
+        muzzle.addColorStop(0, `#a87558`);
+        muzzle.addColorStop(1, `#69412f`);
+        ctx.fillStyle = muzzle;
+        ctx.beginPath();
+        ctx.ellipse(nose.x, nose.y + faceWidth * 0.025, faceWidth * 0.17, faceWidth * 0.12, faceAngle, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `#39251f`;
+        ctx.beginPath();
+        ctx.moveTo(nose.x - faceWidth * 0.1, nose.y - faceWidth * 0.04);
+        ctx.quadraticCurveTo(nose.x, nose.y - faceWidth * 0.12, nose.x + faceWidth * 0.1, nose.y - faceWidth * 0.04);
+        ctx.quadraticCurveTo(nose.x + faceWidth * 0.09, nose.y + faceWidth * 0.08, nose.x, nose.y + faceWidth * 0.08);
+        ctx.quadraticCurveTo(nose.x - faceWidth * 0.09, nose.y + faceWidth * 0.08, nose.x - faceWidth * 0.1, nose.y - faceWidth * 0.04);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 255, 255, 0.38)`;
+        ctx.beginPath();
+        ctx.ellipse(nose.x - faceWidth * 0.035, nose.y - faceWidth * 0.04, faceWidth * 0.025, faceWidth * 0.014, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (tongueVisible && landmarks[13] && landmarks[14] && landmarks[61] && landmarks[291]) {
+          const upperLip = mapDogLandmark(landmarks[13], width, height, sourceWidth, sourceHeight);
+          const lowerLip = mapDogLandmark(landmarks[14], width, height, sourceWidth, sourceHeight);
+          const mouthLeft = mapDogLandmark(landmarks[61], width, height, sourceWidth, sourceHeight);
+          const mouthRight = mapDogLandmark(landmarks[291], width, height, sourceWidth, sourceHeight);
+          const mouthCenterX = (mouthLeft.x + mouthRight.x) / 2;
+          const tongueWidth = Math.max(faceWidth * 0.12, measureLandmarkDistance(mouthLeft, mouthRight) * 0.4);
+          const tongueHeight = faceWidth * 0.23;
+          const tongueTop = Math.max(upperLip.y, lowerLip.y);
+          ctx.fillStyle = `#e46f83`;
+          ctx.strokeStyle = `#a94058`;
+          ctx.lineWidth = Math.max(1, faceWidth * 0.012);
+          ctx.beginPath();
+          ctx.moveTo(mouthCenterX - tongueWidth / 2, tongueTop);
+          ctx.quadraticCurveTo(mouthCenterX, tongueTop + tongueHeight * 0.12, mouthCenterX, tongueTop + tongueHeight);
+          ctx.quadraticCurveTo(mouthCenterX + tongueWidth * 0.52, tongueTop + tongueHeight * 0.86, mouthCenterX + tongueWidth / 2, tongueTop + tongueHeight * 0.28);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(mouthCenterX, tongueTop + tongueHeight * 0.3);
+          ctx.lineTo(mouthCenterX, tongueTop + tongueHeight * 0.78);
+          ctx.stroke();
+        }
+      }
+
+      function getWebcamVideoConstraints() {
+        const width = webcamCaptureQuality === `max` ? 3840 : 1920;
+        const height = webcamCaptureQuality === `max` ? 2160 : 1080;
+        return { width: { ideal: width, max: width }, height: { ideal: height, max: height } };
+      }
+
       function startWebcamLoop() {
         if (webcamAnimId || document.hidden || appState.activeTab !== `webcam`) return;
         const canvas = document.getElementById(`webcam-canvas`);
@@ -1008,7 +1434,6 @@
           t += 0.03;
           const w = canvas.width;
           const h = canvas.height;
-          const pixelScale = canvas.width / Math.max(1, canvas.clientWidth);
           const video = document.getElementById(`webcam-video`);
 
           // 1. Draw base source onto offscreen sourceBufferCanvas
@@ -1024,70 +1449,11 @@
             drawVirtualStudioModel(sourceBufferCtx, bw, bh, t);
           }
 
+          updateDogFaceLandmarks(video, performance.now());
           renderFilterPreviews(t);
 
-          // 2. Apply Face Distort or copy clean buffer
-          ctx.clearRect(0, 0, w, h);
-          if (appState.webcamFilters.distort) {
-            applyFaceDistortion(sourceBufferCtx, ctx, bw, bh, w, h, t);
-          } else {
-            drawImageCover(ctx, sourceBufferCanvas, bw, bh, w, h);
-          }
-
-          // 3. Apply Studio Lighting Glow
-          if (appState.webcamFilters.glow) {
-            ctx.save();
-            ctx.globalCompositeOperation = `screen`;
-            const glowGrad = ctx.createRadialGradient(w * 0.5, h * 0.38, 20 * pixelScale, w * 0.5, h * 0.42, w * 0.52);
-            glowGrad.addColorStop(0, `rgba(255, 232, 198, 0.38)`);
-            glowGrad.addColorStop(0.6, `rgba(255, 210, 165, 0.14)`);
-            glowGrad.addColorStop(1, `rgba(0, 0, 0, 0)`);
-            ctx.fillStyle = glowGrad;
-            ctx.fillRect(0, 0, w, h);
-            ctx.restore();
-          }
-
-          // 4. Apply Vintage Filter
-          if (appState.webcamFilters.vintage) {
-            ctx.save();
-            ctx.fillStyle = `rgba(212, 163, 89, 0.22)`;
-            ctx.fillRect(0, 0, w, h);
-            const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.22, w * 0.5, h * 0.5, w * 0.65);
-            vig.addColorStop(0, `rgba(0, 0, 0, 0)`);
-            vig.addColorStop(1, `rgba(24, 16, 8, 0.52)`);
-            ctx.fillStyle = vig;
-            ctx.fillRect(0, 0, w, h);
-
-            // Film grain speckles
-            ctx.fillStyle = `rgba(255, 245, 225, 0.08)`;
-            for (let g = 0; g < 90; g++) {
-              const gx = Math.random() * w;
-              const gy = Math.random() * h;
-              ctx.fillRect(gx, gy, 2 * pixelScale, 2 * pixelScale);
-            }
-
-            // 35mm date stamp
-            ctx.fillStyle = `rgba(255, 166, 68, 0.85)`;
-            ctx.font = `600 ${16 * pixelScale}px Inter, sans-serif`;
-            ctx.fillText(`03 DEC '26  35MM`, w - 165 * pixelScale, h - 22 * pixelScale);
-            ctx.restore();
-          }
-
-          // 5. Apply Floating Hearts
-          if (appState.webcamFilters.hearts) {
-            ctx.save();
-            webcamParticles.forEach(function (p) {
-              p.y -= p.speed;
-              if (p.y < -0.1) {
-                p.y = 1.08;
-                p.x = 0.08 + Math.random() * 0.84;
-              }
-              const px = p.x * w + Math.sin(t + p.phase) * 18 * pixelScale;
-              const py = p.y * h;
-              drawHeart(ctx, px, py, p.size * pixelScale, `rgba(255, 55, 95, 0.72)`);
-            });
-            ctx.restore();
-          }
+          // 2. Apply the selected look and any existing camera effects.
+          renderWebcamEffects(ctx, w, h, sourceBufferCtx, sourceBufferCanvas, t, true);
 
           const filterTogglePreview = document.getElementById(`filter-toggle-preview`);
           if (filterTogglePreview) {
@@ -1124,7 +1490,7 @@
         const shoulderW = 68 + (appState.body.shoulderWidth - 44) * 1.4;
 
         // Top garment shoulders & torso
-        ctx.fillStyle = appState.outfit.top.hex;
+        ctx.fillStyle = slotHex(`top`);
         ctx.beginPath();
         ctx.moveTo(cx - shoulderW, h);
         ctx.quadraticCurveTo(cx - shoulderW * 0.92, h * 0.60, cx - 22, h * 0.54);
@@ -1134,7 +1500,7 @@
         ctx.fill();
 
         // Collar / inner shirt detail
-        ctx.fillStyle = appState.outfit.bottom.hex;
+        ctx.fillStyle = slotHex(`bottom`);
         ctx.beginPath();
         ctx.moveTo(cx - 18, h * 0.55);
         ctx.lineTo(cx, h * 0.67);
@@ -1239,7 +1605,7 @@
         const gallery = document.getElementById(`filter-gallery`);
         if (!gallery || gallery.hidden) return;
 
-        [`none`, `hearts`, `distort`, `glow`, `vintage`].forEach(function (filter) {
+        [`none`, `hearts`, `distort`, `glow`, `vintage`, `dog`].forEach(function (filter) {
           const preview = document.getElementById(`filter-preview-${filter}`);
           const ctx = preview && preview.getContext(`2d`);
           if (!preview || !ctx) return;
@@ -1280,6 +1646,8 @@
             vignette.addColorStop(1, `rgba(24, 16, 8, 0.5)`);
             ctx.fillStyle = vignette;
             ctx.fillRect(0, 0, w, h);
+          } else if (filter === `dog`) {
+            drawDogFaceOverlay(ctx, w, h, DOG_PREVIEW_LANDMARKS, sourceBufferCanvas.width, sourceBufferCanvas.height, false);
           }
           ctx.restore();
         });
@@ -1382,7 +1750,7 @@
           const shW = (b.shoulderWidth / 44) * 34 * distScale;
           const hipW = (b.hipWidth / 96) * 26 * distScale;
 
-          ctx.fillStyle = appState.outfit.bottom.hex;
+          ctx.fillStyle = slotHex(`bottom`);
           ctx.beginPath();
           ctx.moveTo(cx - hipW, baseY - legH);
           ctx.lineTo(cx + hipW, baseY - legH);
@@ -1394,7 +1762,7 @@
           ctx.closePath();
           ctx.fill();
 
-          ctx.fillStyle = appState.outfit.top.hex;
+          ctx.fillStyle = slotHex(`top`);
           ctx.beginPath();
           ctx.moveTo(cx - shW, baseY - legH - torsoH);
           ctx.lineTo(cx + shW, baseY - legH - torsoH);
@@ -1548,9 +1916,9 @@
           const shW = (b.shoulderWidth / 44) * 24;
           const hipW = (b.hipWidth / 96) * 19;
 
-          mCtx.fillStyle = appState.outfit.bottom.hex;
+          mCtx.fillStyle = slotHex(`bottom`);
           mCtx.fillRect(cx - hipW, baseY - legH, hipW * 2, legH - 10);
-          mCtx.fillStyle = appState.outfit.top.hex;
+          mCtx.fillStyle = slotHex(`top`);
           mCtx.beginPath();
           mCtx.moveTo(cx - shW, baseY - legH - torsoH);
           mCtx.lineTo(cx + shW, baseY - legH - torsoH);
@@ -1593,58 +1961,57 @@
       function refreshKpisAndScorecard() {
         const b = appState.body;
         const sc = computeStyleScorecard();
-        const zones = computeFitZones();
 
         const bmi = (b.weight / Math.pow(b.height / 100, 2)).toFixed(1);
         const torsoRatio = (b.torsoLength / (b.height * 0.62)).toFixed(2);
-        let sizeBand = 1;
-        if (b.waistGirth < 67 && b.hipWidth < 90) sizeBand = 0;
-        else if (b.waistGirth > 90 || b.hipWidth > 108) sizeBand = 3;
-        else if (b.waistGirth > 80 || b.hipWidth > 100) sizeBand = 2;
-        const sizeSystem = SIZE_SYSTEMS[appState.sizeSystem] ? appState.sizeSystem : `uk`;
         const sizeSystemSelect = document.getElementById(`size-system-select`);
-        if (sizeSystemSelect) sizeSystemSelect.value = sizeSystem;
-        const alphaSize = [`S`, `M`, `L`, `XL`][sizeBand];
-        const recommendedSize = SIZE_SYSTEMS[sizeSystem][sizeBand];
-        const sizeLabel = sizeSystem === `international` ? recommendedSize : `${recommendedSize} / ${alphaSize}`;
+        if (sizeSystemSelect) sizeSystemSelect.value = SIZE_SYSTEMS[appState.sizeSystem] ? appState.sizeSystem : `uk`;
+        const topFit = currentFit(`top`);
+        const botFit = currentFit(`bottom`);
+        const sizeText = function (fit) { return fit ? sizeShort(fit.recommendation.size) : `—`; };
+        const confidenceText = function (label, fit) {
+          return fit ? `${label}: ${fit.recommendation.confidence.toLowerCase()}` : `${label}: nothing worn`;
+        };
 
-        const tightCount = zones.filter(function (z) { return z.ease < 0; }).length;
-        const easeNote = tightCount > 0
-          ? `${tightCount} tight zone(s) detected`
-          : `Tailored ease across chest & waist`;
-
-        setText(`kpi-match-score`, `${sc.overall}%`);
-        setText(`kpi-match-note`, sc.overall >= 88 ? `Strong harmony & cut balance` : `Adjustable pairing potential`);
-        setText(`kpi-size-profile`, sizeLabel);
-        setText(`kpi-ease-note`, `${easeNote} · Approximate sizing`);
+        setText(`kpi-match-score`, sc ? `${sc.overall}%` : `—`);
+        setText(`kpi-match-note`, !sc ? `Wear at least two items` : sc.overall >= 88 ? `Strong harmony & cut balance` : `Adjustable pairing potential`);
+        setText(`kpi-size-profile`, `${sizeText(topFit)} · ${sizeText(botFit)}`);
+        setText(`kpi-ease-note`, topFit || botFit
+          ? `${confidenceText(`Top`, topFit)} · ${confidenceText(`Bottom`, botFit)}`
+          : `Wear a top or bottom to get a size`);
         setText(`kpi-torso-ratio`, torsoRatio);
         setText(`kpi-proportion-note`, Number(torsoRatio) > 0.51 ? `Longer torso proportion` : Number(torsoRatio) < 0.45 ? `Elongated leg proportion` : `Balanced vertical proportion`);
         setText(`kpi-bmi`, bmi);
         setText(`kpi-frame-note`, `${b.shoulderWidth} cm shoulders · ${b.waistGirth} cm waist`);
 
-        setText(`scorecard-badge`, `Overall: ${sc.overall}% Match`);
-        setText(`score-colour-val`, `${sc.colour.score}%`);
-        setText(`score-silhouette-val`, `${sc.silhouette.score}%`);
-        setText(`score-formality-val`, `${sc.formality.score}%`);
-        setText(`insight-colour`, sc.colour.note);
-        setText(`insight-silhouette`, sc.silhouette.note);
-        setText(`insight-formality`, sc.formality.note);
+        const scoreText = function (part) { return part && part.score !== null ? `${part.score}%` : `—`; };
+        const emptyNote = `Wear at least two items from the wardrobe for a style score.`;
+        setText(`scorecard-badge`, sc ? `Overall: ${sc.overall}% Match` : `Overall: —`);
+        setText(`score-colour-val`, scoreText(sc && sc.colour));
+        setText(`score-silhouette-val`, scoreText(sc && sc.silhouette));
+        setText(`score-formality-val`, scoreText(sc && sc.formality));
+        setText(`insight-colour`, sc ? sc.colour.note : emptyNote);
+        setText(`insight-silhouette`, sc ? sc.silhouette.note : emptyNote);
+        setText(`insight-formality`, sc ? sc.formality.note : emptyNote);
 
-        setMeter(`meter-colour`, sc.colour.score);
-        setMeter(`meter-silhouette`, sc.silhouette.score);
-        setMeter(`meter-formality`, sc.formality.score);
+        setMeter(`meter-colour`, sc ? sc.colour.score : null);
+        setMeter(`meter-silhouette`, sc ? sc.silhouette.score : null);
+        setMeter(`meter-formality`, sc ? sc.formality.score : null);
 
-        setText(
-          `verdict-text`,
-          `Your ${torsoRatio} torso-to-leg ratio pairs with ${appState.outfit.bottom.name.toLowerCase()} (${appState.outfit.bottom.cut} cut). ${sc.colour.note}`
-        );
+        const bottom = appState.outfit.bottom;
+        setText(`verdict-text`, !sc
+          ? `Pick items from the wardrobe to get a stylist verdict.`
+          : bottom
+            ? `Your ${torsoRatio} torso-to-leg ratio pairs with ${bottom.name.toLowerCase()} (${bottom.cut} cut). ${sc.colour.note}`
+            : `${sc.colour.note} ${sc.formality.note}`);
       }
 
+      // null = not scored yet (empty meter)
       function setMeter(id, val) {
         const el = document.getElementById(id);
         if (!el) return;
-        el.style.width = `${val}%`;
-        el.className = `meter-fill ${val >= 85 ? `good` : `warn`}`;
+        el.style.width = `${val === null ? 0 : val}%`;
+        el.className = `meter-fill ${val !== null && val >= 85 ? `good` : `warn`}`;
       }
 
       function setText(id, text) {
@@ -1664,41 +2031,114 @@
       function refreshFitMapPanel() {
         const grid = document.getElementById(`fit-zones-grid`);
         if (!grid) return;
-        const zones = computeFitZones();
-        grid.innerHTML = zones.map(function (z) {
-          return `
-            <div class="fit-zone-pill">
-              <span class="fit-zone-name">${z.name} (${z.measure})</span>
-              <span class="fit-zone-status status-${z.tier}">${z.label}</span>
-            </div>
-          `;
+        const anyFit = [`top`, `bottom`].some(function (c) { return currentFit(c); });
+        grid.innerHTML = !anyFit
+          ? `<p class="tile-subtitle fit-map-empty">Wear a top or bottom from the wardrobe to see how it fits.</p>`
+          : [`top`, `bottom`].map(function (cat) {
+          const fit = currentFit(cat);
+          if (!fit) return ``;
+          return fit.zones.map(function (z) {
+            return `
+              <div class="fit-zone-pill">
+                <span class="fit-zone-name">${CATEGORY_TITLES[cat]} · ${z.name} (${z.measure} cm)</span>
+                <span class="fit-zone-status status-${z.tier}">${z.label}</span>
+              </div>
+            `;
+          }).join(``);
         }).join(``);
+
+        const cat = appState.activeCategory;
+        const fit = currentFit(cat);
+        if (!fit) {
+          setText(`fit-size-advice`, !appState.outfit[cat]
+            ? (anyFit ? `Nothing worn in ${CATEGORY_PLURALS[cat]}.` : ``)
+            : `Shoes are not sized yet: that needs a foot measurement.`);
+          return;
+        }
+        const lines = [`Showing ${CATEGORY_TITLES[cat].toLowerCase()} in size ${sizeShort(fit.size)}.`];
+        if (fit.recommendation.aboveRange) {
+          lines.push(`Your measurements are above this size chart, so even the largest size will be tight.`);
+        }
+        [[-1, `down`], [1, `up`]].forEach(function (step) {
+          const change = sizing.neighbourChange(appState.body, cat, appState.outfit[cat], fit.size, step[0]);
+          if (!change) return;
+          const detail = change.changes.length
+            ? change.changes.map(function (c) { return `${c.name.toLowerCase()} becomes ${c.label.toLowerCase()}`; }).join(`, `)
+            : `the fit stays about the same`;
+          lines.push(`Size ${step[1]} to ${sizeShort(change.size)}: ${detail}.`);
+        });
+        setText(`fit-size-advice`, lines.join(` `));
       }
 
       function refreshOutfitStudio() {
-        [`top`, `bottom`, `shoes`].forEach(function (cat) {
-          const item = appState.outfit[cat];
-          const sw = document.getElementById(`swatch-${cat}`);
-          const nm = document.getElementById(`name-${cat}`);
-          const btn = document.getElementById(`slot-btn-${cat}`);
-          if (sw) {
-            if (sessionUploads[cat] && sessionUploads[cat].dataUrl) {
-              sw.style.backgroundImage = `url(${sessionUploads[cat].dataUrl})`;
-              sw.style.backgroundColor = item.hex;
-            } else {
-              sw.style.backgroundImage = `none`;
-              sw.style.backgroundColor = item.hex;
-            }
-          }
-          if (nm) nm.textContent = item.name;
-          if (btn) btn.classList.toggle(`active`, appState.activeCategory === cat);
-        });
-
         const cat = appState.activeCategory;
-        const activeItem = appState.outfit[cat];
-        const catTitle = cat === `top` ? `Top` : cat === `bottom` ? `Bottom` : `Shoes`;
+        const worn = appState.outfit[cat];
+        const catTitle = CATEGORY_TITLES[cat];
         const upload = sessionUploads[cat];
-        setText(`upload-slot-heading`, `Upload a photo for ${catTitle}`);
+
+        // "Wearing now" strip: one slot per category, with a take-off button when something is worn.
+        const wearing = document.getElementById(`wearing-row`);
+        if (wearing) {
+          wearing.innerHTML = OUTFIT_CATEGORIES.map(function (c) {
+            const item = appState.outfit[c];
+            const photo = sessionUploads[c] && sessionUploads[c].dataUrl;
+            const name = item ? escapeHtml(item.name) : ``;
+            const swatch = item
+              ? `<span class="slot-swatch" style="background-color: ${item.hex};${photo ? ` background-image: url(${photo});` : ``}" aria-hidden="true"></span>`
+              : `<span class="slot-swatch slot-swatch-empty" aria-hidden="true"></span>`;
+            return `
+              <div class="wearing-slot${c === cat ? ` active` : ``}">
+                <button type="button" class="wearing-slot-main" onclick="selectGarmentCategory('${c}')"
+                  aria-label="${CATEGORY_TITLES[c]}: ${item ? name : `nothing worn`}. Show ${CATEGORY_PLURALS[c]}.">
+                  <span class="slot-cat">${CATEGORY_TITLES[c]}</span>
+                  <span class="wearing-slot-item">${swatch}<span class="slot-name">${item ? name : `Nothing`}</span></span>
+                </button>
+                ${item ? `<button type="button" class="wearing-slot-remove" onclick="takeOffItem('${c}')" aria-label="Take off ${name}" title="Take off">×</button>` : ``}
+              </div>`;
+          }).join(``);
+        }
+        const undressAll = document.getElementById(`undress-all-btn`);
+        if (undressAll) undressAll.disabled = wornItems().length === 0;
+
+        OUTFIT_CATEGORIES.forEach(function (c) {
+          const tab = document.getElementById(`wardrobe-tab-${c}`);
+          if (tab) {
+            tab.setAttribute(`aria-selected`, String(c === cat));
+            tab.classList.toggle(`active`, c === cat);
+            tab.tabIndex = c === cat ? 0 : -1;
+          }
+          setText(`wardrobe-count-${c}`, appState.outfit[c] ? `· 1 worn` : ``);
+        });
+        const panel = document.getElementById(`wardrobe-panel`);
+        if (panel) panel.setAttribute(`aria-labelledby`, `wardrobe-tab-${cat}`);
+
+        const wGrid = document.getElementById(`wardrobe-grid`);
+        if (wGrid) {
+          wGrid.innerHTML = WARDROBE[cat].map(function (wItem) {
+            const isWorn = Boolean(worn && worn.id === wItem.id);
+            return `
+              <button type="button" class="wardrobe-card${isWorn ? ` selected` : ``}" aria-pressed="${isWorn}"
+                data-category="${cat}" data-item-id="${wItem.id}" onclick="selectWardrobeItem('${cat}', '${wItem.id}')"
+                title="${isWorn ? `Take off` : `Wear`} ${wItem.name}">
+                <span class="slot-swatch" style="background-color: ${wItem.hex};" aria-hidden="true"></span>
+                <span class="wardrobe-card-name">${wItem.name}</span>
+                ${isWorn ? `<span class="wardrobe-card-badge">Wearing</span>` : ``}
+              </button>
+            `;
+          }).join(``);
+        }
+
+        // Settings apply to the item worn in this category; with nothing worn, show a pointer to the grid.
+        const settings = document.getElementById(`worn-item-settings`);
+        const empty = document.getElementById(`wardrobe-empty`);
+        if (settings) settings.hidden = !worn;
+        if (empty) {
+          empty.hidden = Boolean(worn);
+          empty.textContent = `Nothing worn in ${CATEGORY_PLURALS[cat]}. Pick one above to wear it.`;
+        }
+        if (!worn) return;
+        setText(`worn-item-heading`, `Wearing: ${worn.name}`);
+        setText(`upload-slot-heading`, `Put a photo on this ${catTitle.toLowerCase()}`);
 
         const thumbBox = document.getElementById(`upload-thumb-box`);
         if (thumbBox) {
@@ -1706,7 +2146,7 @@
             thumbBox.innerHTML = `<img src="${upload.dataUrl}" alt="Uploaded ${catTitle} garment preview">`;
             setText(`upload-status-text`, `Adjust photo size and position below. This is a visual preview, not a fit measurement.`);
           } else {
-            thumbBox.innerHTML = `<span class="slot-swatch" style="background-color: ${activeItem.hex}; width: 28px; height: 28px;"></span>`;
+            thumbBox.innerHTML = `<span class="slot-swatch" style="background-color: ${worn.hex}; width: 28px; height: 28px;"></span>`;
             setText(`upload-status-text`, `Use a front-view transparent PNG for the cleanest preview. The photo does not measure fit.`);
           }
         }
@@ -1727,25 +2167,39 @@
 
         const cutSel = document.getElementById(`garment-cut-select`);
         const formSel = document.getElementById(`garment-formality-select`);
-        if (cutSel) cutSel.value = activeItem.cut;
-        if (formSel) formSel.value = activeItem.formality;
+        if (cutSel) cutSel.value = worn.cut;
+        if (formSel) formSel.value = worn.formality;
 
-        const wGrid = document.getElementById(`wardrobe-grid`);
-        if (wGrid) {
-          wGrid.innerHTML = WARDROBE[cat].map(function (wItem) {
-            const isSel = activeItem.id === wItem.id;
-            return `
-              <button type="button" class="wardrobe-card ${isSel ? `selected` : ``}" onclick="selectWardrobeItem('${cat}', '${wItem.id}')">
-                <span class="slot-swatch" style="background-color: ${wItem.hex};"></span>
-                <span style="font-size: 0.8125rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${wItem.name}</span>
-              </button>
-            `;
-          }).join(``);
+        const fit = currentFit(cat);
+        const chipRow = document.getElementById(`size-chip-row`);
+        if (chipRow) {
+          chipRow.hidden = !fit;
+          chipRow.innerHTML = fit ? [`auto`].concat(sizing.SIZES).map(function (size) {
+            const isRecommended = size === fit.recommendation.size;
+            const pressed = appState.sizes[cat] === size;
+            const text = size === `auto` ? `Auto (${sizeShort(fit.recommendation.size)})` : sizeShort(size) + (isRecommended ? ` ★` : ``);
+            const label = size === `auto`
+              ? `Automatic size, currently ${sizeShort(fit.recommendation.size)}`
+              : `Size ${sizeShort(size)}${isRecommended ? `, recommended` : ``}`;
+            return `<button type="button" class="btn-chip${pressed ? ` active` : ``}" aria-pressed="${pressed}" aria-label="${label}" onclick="setGarmentSize('${size}')">${text}</button>`;
+          }).join(``) : ``;
         }
+        setText(`size-chip-note`, fit
+          ? `★ = recommended (${fit.recommendation.confidence.toLowerCase()}). Choose a size to see how it fits.`
+          : `Shoes are not sized yet: that needs a foot measurement.`);
+
+        const brand = fit ? sizing.getBrandChart(cat) : null;
+        setText(`brand-chart-status`, !fit
+          ? `Brand size charts apply to tops and bottoms.`
+          : brand
+            ? `${CATEGORY_TITLES[cat]} sizes use "${brand.name}" (this session only).`
+            : `${CATEGORY_TITLES[cat]} sizes use the standard chart. Import a brand chart (JSON) to use its measurements.`);
+        const brandReset = document.getElementById(`brand-chart-reset`);
+        if (brandReset) brandReset.hidden = !brand;
       }
 
       function refreshWebcamUi() {
-        const keys = [`hearts`, `distort`, `glow`, `vintage`];
+        const keys = [`hearts`, `distort`, `glow`, `vintage`, `dog`];
         let activeFilter = null;
         let changed = false;
 
@@ -1777,6 +2231,79 @@
         }
         if (changed) schedulePersist();
       }
+
+      function refreshWebcamLookControl() {
+        const label = document.getElementById(`webcam-look-current`);
+        if (label) {
+          label.textContent = WEBCAM_LOOK_LABELS[activeWebcamLook];
+          label.hidden = !showWebcamLookLabel;
+        }
+      }
+
+      window.setWebcamLook = function setWebcamLook(look) {
+        if (!Object.prototype.hasOwnProperty.call(WEBCAM_LOOKS, look)) return;
+        activeWebcamLook = look;
+        showWebcamLookLabel = true;
+        refreshWebcamLookControl();
+        if (webcamLookLabelTimer !== null) window.clearTimeout(webcamLookLabelTimer);
+        webcamLookLabelTimer = window.setTimeout(function () {
+          webcamLookLabelTimer = null;
+          showWebcamLookLabel = false;
+          refreshWebcamLookControl();
+        }, 1000);
+      };
+
+      window.advanceWebcamLook = function advanceWebcamLook() {
+        const index = WEBCAM_LOOK_ORDER.indexOf(activeWebcamLook);
+        window.setWebcamLook(WEBCAM_LOOK_ORDER[(index + 1) % WEBCAM_LOOK_ORDER.length]);
+      };
+
+      function bindWebcamLookSwipe() {
+        const viewport = document.querySelector(`#panel-webcam .webcam-viewport`);
+        if (!viewport) return;
+        let startPoint = null;
+        viewport.addEventListener(`pointerdown`, function (event) {
+          if (event.pointerType !== `touch` || event.target.closest(`button, select, .filter-gallery`)) return;
+          startPoint = { x: event.clientX, y: event.clientY };
+        });
+        viewport.addEventListener(`pointerup`, function (event) {
+          if (event.pointerType !== `touch` || !startPoint) return;
+          const dx = event.clientX - startPoint.x;
+          const dy = event.clientY - startPoint.y;
+          startPoint = null;
+          if (dx < -44 && Math.abs(dx) > Math.abs(dy) * 1.4) window.advanceWebcamLook();
+        });
+        viewport.addEventListener(`pointercancel`, function () {
+          startPoint = null;
+        });
+      }
+
+      window.setWebcamCaptureQuality = function setWebcamCaptureQuality(quality) {
+        if (quality !== `hd` && quality !== `max`) return;
+        webcamCaptureQuality = quality;
+        if (!usingLiveCam || !webcamStream) return;
+
+        const track = webcamStream.getVideoTracks()[0];
+        if (!track || typeof track.applyConstraints !== `function`) {
+          const feedback = document.getElementById(`webcam-feedback`);
+          if (feedback) {
+            feedback.textContent = `This camera cannot change resolution while running.`;
+            feedback.className = `form-feedback error webcam-feedback`;
+          }
+          return;
+        }
+
+        Promise.resolve().then(function () {
+          return track.applyConstraints(getWebcamVideoConstraints());
+        }).catch(function (error) {
+          const feedback = document.getElementById(`webcam-feedback`);
+          if (feedback) {
+            feedback.textContent = `Unable to change camera resolution; using the available setting.`;
+            feedback.className = `form-feedback error webcam-feedback`;
+          }
+          console.warn(`The camera could not switch to the selected resolution.`, error);
+        });
+      };
 
       function setFilterGalleryOpen(open) {
         const gallery = document.getElementById(`filter-gallery`);
@@ -1847,7 +2374,7 @@
           window.dispatchEvent(new Event(`resize`));
         });
 
-        if (leavingWebcam) stopLiveCamera(`Camera stopped after leaving Webcam Studio.`);
+        if (leavingWebcam) stopLiveCamera();
         if (leavingArCoach) {
           if (arCameraStream || arCameraStarting) stopArCamera(`Camera stopped after leaving Pose Coach.`);
           else arCameraRequestToken++;
@@ -1989,6 +2516,8 @@
         }
         appState.sizeSystem = system;
         refreshKpisAndScorecard();
+        refreshFitMapPanel();
+        refreshOutfitStudio();
         schedulePersist();
       };
 
@@ -2093,24 +2622,180 @@
       window.selectGarmentCategory = function selectGarmentCategory(cat) {
         appState.activeCategory = cat;
         refreshOutfitStudio();
+        refreshFitMapPanel();
       };
 
-      window.selectWardrobeItem = function selectWardrobeItem(cat, id) {
-        const found = WARDROBE[cat].find(function (w) { return w.id === id; });
-        if (!found) return;
-        clearSessionUpload(cat);
-        appState.outfit[cat] = Object.assign({}, found);
+      const MANNEQUIN_OPTIONS = {
+        bodyType: [`female`, `neutral`, `male`],
+        hair: [`bob`, `short`, `ponytail`, `none`]
+      };
+      const SKIN_TONE_COUNT = 8;
+
+      function refreshMannequinControls() {
+        const m = appState.mannequin;
+        document.querySelectorAll(`[data-body-type]`).forEach(function (btn) {
+          const on = btn.dataset.bodyType === m.bodyType;
+          btn.classList.toggle(`active`, on);
+          btn.setAttribute(`aria-pressed`, String(on));
+        });
+        document.querySelectorAll(`[data-hair]`).forEach(function (btn) {
+          const on = btn.dataset.hair === m.hair;
+          btn.classList.toggle(`active`, on);
+          btn.setAttribute(`aria-pressed`, String(on));
+        });
+        const row = document.getElementById(`skin-tone-row`);
+        if (row) {
+          const tones = window.beYouMannequin ? window.beYouMannequin.SKIN_TONES : [];
+          row.innerHTML = tones.map(function (hex, i) {
+            const on = i === m.skinTone;
+            const label = `Skin tone ${i + 1} of ${tones.length}${i === 0 ? `, lightest` : i === tones.length - 1 ? `, deepest` : ``}`;
+            return `<button type="button" class="skin-tone-swatch${on ? ` active` : ``}" style="background-color: ${hex};" aria-pressed="${on}" aria-label="${label}" title="${label}" onclick="setSkinTone(${i})"></button>`;
+          }).join(``);
+        }
+      }
+
+      function setMannequinOption(key, value) {
+        appState.mannequin[key] = value;
+        refreshMannequinControls();
+        rebuild3DMannequin();
+        schedulePersist();
+      }
+
+      window.setBodyType = function setBodyType(type) {
+        if (MANNEQUIN_OPTIONS.bodyType.includes(type)) setMannequinOption(`bodyType`, type);
+      };
+
+      window.setHairStyle = function setHairStyle(style) {
+        if (MANNEQUIN_OPTIONS.hair.includes(style)) setMannequinOption(`hair`, style);
+      };
+
+      window.setSkinTone = function setSkinTone(index) {
+        if (Number.isInteger(index) && index >= 0 && index < SKIN_TONE_COUNT) setMannequinOption(`skinTone`, index);
+      };
+
+      window.setGarmentSize = function setGarmentSize(size) {
+        const cat = appState.activeCategory;
+        if (cat === `shoes` || (size !== `auto` && !sizing.SIZES.includes(size))) return;
+        appState.sizes[cat] = size;
         refreshAllViews();
         schedulePersist();
       };
 
+      window.handleBrandChartImport = async function handleBrandChartImport(event) {
+        const input = event.target;
+        const file = input.files && input.files[0];
+        input.value = ``;
+        if (!file) return;
+        if (file.size > 100 * 1024) {
+          setText(`brand-chart-status`, `Choose a size chart file smaller than 100 KB.`);
+          return;
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(await file.text());
+        } catch {
+          setText(`brand-chart-status`, `This file is not valid JSON. Check the size chart format and try again.`);
+          return;
+        }
+        const result = sizing.validateBrandChart(parsed);
+        if (result.error) {
+          setText(`brand-chart-status`, result.error);
+          return;
+        }
+        sizing.setBrandChart(result.chart);
+        appState.activeCategory = result.chart.category;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      window.resetBrandChart = function resetBrandChart() {
+        sizing.clearBrandChart(appState.activeCategory);
+        refreshAllViews();
+      };
+
+      // Wear an item, or take it off if it is already worn.
+      window.selectWardrobeItem = function selectWardrobeItem(cat, id) {
+        const found = WARDROBE[cat] && WARDROBE[cat].find(function (w) { return w.id === id; });
+        if (!found) return;
+        const alreadyWorn = appState.outfit[cat] && appState.outfit[cat].id === id;
+        wardrobePreview = null;
+        clearSessionUpload(cat);
+        appState.outfit[cat] = alreadyWorn ? null : Object.assign({}, found);
+        appState.activeCategory = cat;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      window.takeOffItem = function takeOffItem(cat) {
+        if (!OUTFIT_CATEGORIES.includes(cat) || !appState.outfit[cat]) return;
+        clearSessionUpload(cat);
+        appState.outfit[cat] = null;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      window.takeEverythingOff = function takeEverythingOff() {
+        OUTFIT_CATEGORIES.forEach(function (cat) {
+          clearSessionUpload(cat);
+          appState.outfit[cat] = null;
+        });
+        wardrobePreview = null;
+        refreshAllViews();
+        schedulePersist();
+      };
+
+      // Hover/focus preview: shows a wardrobe item on the mannequin without wearing it.
+      function setWardrobePreview(cat, id) {
+        const found = cat && WARDROBE[cat] && WARDROBE[cat].find(function (w) { return w.id === id; });
+        const next = found && !(appState.outfit[cat] && appState.outfit[cat].id === id) ? { cat: cat, item: found } : null;
+        if ((next && wardrobePreview && next.item.id === wardrobePreview.item.id) || (!next && !wardrobePreview)) return;
+        wardrobePreview = next;
+        rebuild3DMannequin();
+      }
+
+      function bindWardrobePreview() {
+        const grid = document.getElementById(`wardrobe-grid`);
+        if (!grid) return;
+        const cardOf = function (target) { return target && target.closest ? target.closest(`.wardrobe-card`) : null; };
+        grid.addEventListener(`pointerover`, function (e) {
+          if (e.pointerType !== `mouse`) return; // touch: the tap itself wears the item
+          const card = cardOf(e.target);
+          if (card) setWardrobePreview(card.dataset.category, card.dataset.itemId);
+        });
+        grid.addEventListener(`pointerleave`, function () { setWardrobePreview(null); });
+        grid.addEventListener(`focusin`, function (e) {
+          const card = cardOf(e.target);
+          if (card && card.matches(`:focus-visible`)) setWardrobePreview(card.dataset.category, card.dataset.itemId);
+        });
+        grid.addEventListener(`focusout`, function (e) {
+          if (!grid.contains(e.relatedTarget)) setWardrobePreview(null);
+        });
+
+        // Arrow keys move between the Tops / Bottoms / Shoes tabs.
+        const tablist = document.querySelector(`.wardrobe-tabs`);
+        if (tablist) {
+          tablist.addEventListener(`keydown`, function (e) {
+            const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            const next = OUTFIT_CATEGORIES[(OUTFIT_CATEGORIES.indexOf(appState.activeCategory) + step + 3) % 3];
+            window.selectGarmentCategory(next);
+            const tab = document.getElementById(`wardrobe-tab-${next}`);
+            if (tab) tab.focus();
+          });
+        }
+      }
+
       window.updateActiveGarmentProp = function updateActiveGarmentProp(prop, val) {
-        appState.outfit[appState.activeCategory][prop] = val;
+        const worn = appState.outfit[appState.activeCategory];
+        if (!worn) return;
+        worn[prop] = val;
         refreshAllViews();
         schedulePersist();
       };
 
       window.triggerGarmentFilePicker = function triggerGarmentFilePicker() {
+        if (!appState.outfit[appState.activeCategory]) return;
         const input = document.getElementById(`garment-file-input`);
         if (input) input.click();
       };
@@ -2420,11 +3105,17 @@
           return;
         }
         const cat = appState.activeCategory;
+        if (!appState.outfit[cat]) {
+          setText(`upload-status-text`, `Wear an item first, then put a photo on it.`);
+          input.value = ``;
+          return;
+        }
         const reader = new FileReader();
         reader.onload = function (loadEvt) {
           const dataUrl = loadEvt.target.result;
           const img = new Image();
           img.onload = function () {
+            if (!appState.outfit[cat]) return; // taken off while the photo was loading
             try {
               const c = document.createElement(`canvas`);
               c.width = 24;
@@ -2457,7 +3148,7 @@
               Object.assign(upload, createUploadTextureSet(upload, cat));
               clearSessionUpload(cat);
               sessionUploads[cat] = upload;
-              appState.outfit[cat].id = `custom-${cat}`;
+              // The photo goes on the worn item; its id stays so the wardrobe still shows it as worn.
               appState.outfit[cat].name = file.name.replace(/\.[^.]+$/, ``).slice(0, 28).trim() || `Custom garment`;
               appState.outfit[cat].hex = hex;
 
@@ -2484,9 +3175,17 @@
       window.toggleWebcamFilter = function toggleWebcamFilter(key) {
         if (!Object.prototype.hasOwnProperty.call(appState.webcamFilters, key)) return;
         const wasActive = Boolean(appState.webcamFilters[key]);
-        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false };
+        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false, dog: false };
         if (!wasActive) appState.webcamFilters[key] = true;
+        dogFaceLandmarks = null;
+        dogTongueVisible = false;
+        lastDogVideoTime = -1;
+        clearWebcamFeedback();
         refreshWebcamUi();
+        if (appState.webcamFilters.dog) {
+          if (usingLiveCam) requestDogFaceLandmarker();
+          else setWebcamError(`Start the live camera to use Dog.`);
+        }
         schedulePersist();
       };
 
@@ -2496,7 +3195,10 @@
       };
 
       window.clearAllWebcamFilters = function clearAllWebcamFilters() {
-        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false };
+        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false, dog: false };
+        dogFaceLandmarks = null;
+        dogTongueVisible = false;
+        clearWebcamFeedback();
         refreshWebcamUi();
         schedulePersist();
       };
@@ -2514,24 +3216,23 @@
         if (dot) dot.classList.toggle(`live`, isLive);
       }
 
-      function stopLiveCamera(message) {
+      function stopLiveCamera() {
         cameraRequestToken++;
         if (webcamStream) {
           webcamStream.getTracks().forEach(function (track) { track.stop(); });
           webcamStream = null;
         }
         usingLiveCam = false;
+        dogFaceLandmarks = null;
+        dogTongueVisible = false;
+        lastDogVideoTime = -1;
         const video = document.getElementById(`webcam-video`);
         if (video) {
           video.pause();
           video.srcObject = null;
         }
         refreshWebcamSourceUi(false);
-        const feedback = document.getElementById(`webcam-feedback`);
-        if (message && feedback) {
-          feedback.textContent = message;
-          feedback.className = `form-feedback webcam-feedback`;
-        }
+        clearWebcamFeedback();
       }
 
       function setArCameraStatus(message, isError) {
@@ -2638,25 +3339,25 @@
       };
 
       window.toggleWebcamFeed = async function toggleWebcamFeed() {
-        const msg = document.getElementById(`webcam-feedback`);
         const video = document.getElementById(`webcam-video`);
 
         if (usingLiveCam) {
-          stopLiveCamera(`Switched to Studio mirror.`);
+          stopLiveCamera();
           return;
         }
 
+        clearWebcamFeedback();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          if (msg) {
-            msg.textContent = `Live camera is unavailable here. Studio mirror remains active.`;
-            msg.className = `form-feedback error webcam-feedback`;
-          }
+          setWebcamError(`Live camera is unavailable here. Studio mirror remains active.`);
           return;
         }
 
         const requestToken = ++cameraRequestToken;
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: getWebcamVideoConstraints(),
+            audio: false
+          });
           if (requestToken !== cameraRequestToken || document.hidden || appState.activeTab !== `webcam`) {
             stream.getTracks().forEach(function (track) { track.stop(); });
             return;
@@ -2668,14 +3369,11 @@
           }
           usingLiveCam = true;
           refreshWebcamSourceUi(true);
-          if (msg) { msg.textContent = `Live webcam connected.`; msg.className = `form-feedback success webcam-feedback`; }
+          if (appState.webcamFilters.dog) requestDogFaceLandmarker();
         } catch (err) {
           if (requestToken !== cameraRequestToken) return;
           stopLiveCamera();
-          if (msg) {
-            msg.textContent = `Camera permission was declined or blocked. Studio mirror remains active.`;
-            msg.className = `form-feedback error webcam-feedback`;
-          }
+          setWebcamError(`Camera permission was declined or blocked. Studio mirror remains active.`);
         }
       };
 
@@ -2723,43 +3421,95 @@
         );
       }
 
-      window.captureWebcamSnapshot = function captureWebcamSnapshot() {
+      const snapshotObjectUrls = [];
+
+      window.captureWebcamSnapshot = async function captureWebcamSnapshot() {
         const canvas = document.getElementById(`webcam-canvas`);
         const grid = document.getElementById(`snapshots-grid`);
         const emptyMsg = document.getElementById(`snapshots-empty`);
         if (!canvas || !grid) return;
-        if (emptyMsg) emptyMsg.remove();
+        const button = document.getElementById(`webcam-shutter-btn`);
+        const feedback = document.getElementById(`webcam-feedback`);
+        if (button) button.disabled = true;
+        if (feedback) {
+          feedback.textContent = ``;
+          feedback.className = `form-feedback webcam-feedback`;
+        }
 
-        const dataUrl = canvas.toDataURL(`image/png`);
-        const timeStr = new Date().toLocaleTimeString(`en-GB`, { hour: `2-digit`, minute: `2-digit`, second: `2-digit` });
-        const activeFilter = Object.keys(appState.webcamFilters).find(function (key) {
-          return appState.webcamFilters[key];
-        });
-        const filterLabels = { hearts: `Hearts`, distort: `Distort`, glow: `Glow`, vintage: `Vintage` };
-        const filterLabel = activeFilter ? filterLabels[activeFilter] : `No filter`;
+        try {
+          const dimensions = getWebcamCaptureDimensions();
+          const output = document.createElement(`canvas`);
+          output.width = dimensions.width;
+          output.height = dimensions.height;
+          const outputCtx = output.getContext(`2d`);
+          if (!outputCtx) throw new Error(`The photo canvas could not be created.`);
 
-        const card = document.createElement(`div`);
-        card.className = `snapshot-card`;
-        card.innerHTML = `
-          <img src="${dataUrl}" alt="Captured studio snapshot at ${timeStr}">
-          <div class="snapshot-meta">
-            <span>${timeStr} · ${filterLabel}</span>
-            <button type="button" class="link-more" onclick="downloadSnapshot('${dataUrl}', 'studio-snapshot-${timeStr.replace(/:/g, ``)}.png')">Download</button>
-          </div>
-        `;
-        grid.prepend(card);
-        refreshSnapshotControls();
+          if (dimensions.isLiveFrame) {
+            const video = document.getElementById(`webcam-video`);
+            const source = document.createElement(`canvas`);
+            source.width = dimensions.width;
+            source.height = dimensions.height;
+            const sourceCtx = source.getContext(`2d`);
+            if (!sourceCtx) throw new Error(`The camera frame could not be prepared.`);
+            sourceCtx.save();
+            sourceCtx.translate(source.width, 0);
+            sourceCtx.scale(-1, 1);
+            drawImageCover(sourceCtx, video, video.videoWidth, video.videoHeight, source.width, source.height);
+            sourceCtx.restore();
+            renderWebcamEffects(outputCtx, output.width, output.height, sourceCtx, source, Date.now() / 1000, false);
+          } else {
+            drawImageCover(outputCtx, canvas, canvas.width, canvas.height, output.width, output.height);
+          }
+
+          const blob = await new Promise(function (resolve) {
+            output.toBlob(resolve, `image/jpeg`, 0.95);
+          });
+          if (!blob) throw new Error(`The browser could not encode this photo as a JPEG.`);
+
+          const photoUrl = URL.createObjectURL(blob);
+          snapshotObjectUrls.push(photoUrl);
+          const filenameTimestamp = new Date().toISOString().replace(/[:.]/g, `-`);
+          const card = document.createElement(`div`);
+          card.className = `snapshot-card`;
+          const image = document.createElement(`img`);
+          image.src = photoUrl;
+          image.alt = `Captured studio photo`;
+          const meta = document.createElement(`div`);
+          meta.className = `snapshot-meta`;
+          const download = document.createElement(`button`);
+          download.type = `button`;
+          download.className = `link-more`;
+          download.textContent = `Download JPEG`;
+          download.addEventListener(`click`, function () {
+            downloadSnapshot(photoUrl, `studio-photo-${filenameTimestamp}.jpg`);
+          });
+          meta.append(download);
+          card.append(image, meta);
+          if (emptyMsg) emptyMsg.remove();
+          grid.prepend(card);
+          refreshSnapshotControls();
+        } catch (error) {
+          console.error(`The studio photo could not be saved.`, error);
+          if (feedback) {
+            feedback.textContent = error && error.message ? error.message : `The photo could not be saved.`;
+            feedback.className = `form-feedback error webcam-feedback`;
+          }
+        } finally {
+          if (button) button.disabled = false;
+        }
       };
 
-      window.downloadSnapshot = function downloadSnapshot(dataUrl, filename) {
+      window.downloadSnapshot = function downloadSnapshot(photoUrl, filename) {
         const a = document.createElement(`a`);
-        a.href = dataUrl;
+        a.href = photoUrl;
         a.download = filename;
         a.click();
       };
 
       window.clearSnapshots = function clearSnapshots() {
         const grid = document.getElementById(`snapshots-grid`);
+        snapshotObjectUrls.forEach(function (url) { URL.revokeObjectURL(url); });
+        snapshotObjectUrls.length = 0;
         if (grid) {
           grid.innerHTML = `<p class="tile-subtitle" id="snapshots-empty">No photos yet.</p>`;
         }
@@ -2926,6 +3676,18 @@
             if (saved.body) appState.body = Object.assign({}, BODY_DEFAULTS, saved.body);
             if (saved.outfit) appState.outfit = Object.assign({}, appState.outfit, saved.outfit);
             if (Object.prototype.hasOwnProperty.call(SIZE_SYSTEMS, saved.sizeSystem)) appState.sizeSystem = saved.sizeSystem;
+            if (saved.mannequin) {
+              const m = saved.mannequin;
+              if (MANNEQUIN_OPTIONS.bodyType.includes(m.bodyType)) appState.mannequin.bodyType = m.bodyType;
+              if (MANNEQUIN_OPTIONS.hair.includes(m.hair)) appState.mannequin.hair = m.hair;
+              if (Number.isInteger(m.skinTone) && m.skinTone >= 0 && m.skinTone < SKIN_TONE_COUNT) appState.mannequin.skinTone = m.skinTone;
+            }
+            if (saved.sizes) {
+              Object.keys(appState.sizes).forEach(function (cat) {
+                const size = saved.sizes[cat];
+                if (size === `auto` || sizing.SIZES.includes(size)) appState.sizes[cat] = size;
+              });
+            }
             if (typeof saved.fitMapEnabled === `boolean`) appState.fitMapEnabled = saved.fitMapEnabled;
             if (typeof saved.wireframeEnabled === `boolean`) appState.wireframeEnabled = saved.wireframeEnabled;
             if (saved.webcamFilters) appState.webcamFilters = Object.assign({}, appState.webcamFilters, saved.webcamFilters);
@@ -2973,11 +3735,12 @@
         syncMobileFittingSettingsMode();
         syncMobilePoseSettingsMode();
         setupMobileSuggestionButton();
+        bindWebcamLookSwipe();
         document.addEventListener(`visibilitychange`, function () {
           if (document.hidden) {
             stop3DLoop();
             stopWebcamLoop();
-            if (usingLiveCam || webcamStream) stopLiveCamera(`Camera stopped while the app was in the background.`);
+            if (usingLiveCam || webcamStream) stopLiveCamera();
             else cameraRequestToken++;
             if (arCameraStream || arCameraStarting) stopArCamera(`Camera stopped while the app was in the background.`);
             else arCameraRequestToken++;
@@ -2994,9 +3757,11 @@
         });
 
         applyTheme();
+        refreshMannequinControls();
         init3DViewport();
         refreshAllViews();
         refreshWebcamUi();
+        refreshWebcamLookControl();
         refreshWebcamSourceUi(false);
         refreshSnapshotControls();
         syncArInputs();

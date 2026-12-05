@@ -244,16 +244,6 @@
       border-bottom: 1px solid var(--outline-variant);
     }
 
-    .demo-notice {
-      margin: 0;
-      padding: var(--space-sm) var(--space-lg);
-      border-bottom: 1px solid var(--outline-variant);
-      background: var(--surface-container);
-      color: var(--on-surface-variant);
-      font-size: var(--label-size);
-      text-align: center;
-    }
-
     .topbar-inner {
       max-width: 1260px;
       margin: 0 auto;
@@ -608,6 +598,7 @@
         "summary summary"
         "viewport settings"
         "fitmap settings";
+      grid-template-rows: auto auto 1fr;
       gap: var(--space-lg);
       align-items: start;
     }
@@ -854,40 +845,183 @@
       font-weight: 500;
     }
 
-    /* Garment Photo Upload & Outfit Pairing */
-    .outfit-summary-row {
+    /* Wardrobe: wearing-now strip, category tabs, item cards */
+    .wearing-row {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: var(--space-sm);
       margin-bottom: var(--space-md);
     }
 
-    .outfit-slot-btn {
+    .wearing-slot {
+      position: relative;
       background-color: var(--background);
-      border: 0;
       border-radius: var(--rounded-md);
-      padding: var(--space-sm);
-      text-align: left;
-      cursor: pointer;
-      display: grid;
-      gap: var(--space-xs);
-      transition: transform var(--dur-micro) var(--ease-out), box-shadow var(--dur-short) var(--ease-out);
+      min-width: 0;
     }
 
-    .outfit-slot-btn:hover {
-      box-shadow: var(--tile-shadow-hover);
-    }
-
-    .outfit-slot-btn.active {
+    .wearing-slot.active {
       outline: 2px solid var(--primary);
       outline-offset: -2px;
     }
 
-    .slot-swatch-row {
+    .wearing-slot-main {
+      width: 100%;
+      background: transparent;
+      border: 0;
+      border-radius: var(--rounded-md);
+      padding: var(--space-sm);
+      padding-right: 36px;
+      text-align: left;
+      cursor: pointer;
+      display: grid;
+      gap: var(--space-xs);
+      color: inherit;
+      font: inherit;
+    }
+
+    .wearing-slot-item {
       display: flex;
       align-items: center;
-      justify-content: space-between;
       gap: var(--space-xs);
+      min-width: 0;
+    }
+
+    .wearing-slot-remove {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 32px;
+      height: 32px;
+      border: 0;
+      border-radius: var(--rounded-full);
+      background: transparent;
+      color: var(--on-surface-variant);
+      font-size: 1.125rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .wearing-slot-remove:hover { background-color: var(--surface-container-high); color: var(--on-surface); }
+
+    .wearing-slot-main:focus-visible,
+    .wearing-slot-remove:focus-visible,
+    .wardrobe-tab:focus-visible,
+    .wardrobe-card:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    .slot-swatch-empty {
+      background: transparent;
+      border-style: dashed;
+    }
+
+    .wardrobe-tabs {
+      display: flex;
+      gap: var(--space-xs);
+      border-bottom: 1px solid var(--outline);
+      margin-bottom: var(--space-md);
+    }
+
+    .wardrobe-tab {
+      background: transparent;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      padding: var(--space-sm) var(--space-md);
+      min-height: 44px;
+      font: inherit;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+      cursor: pointer;
+    }
+
+    .wardrobe-tab.active {
+      color: var(--on-surface);
+      border-bottom-color: var(--primary);
+    }
+
+    .wardrobe-tab-count {
+      font-weight: 500;
+      color: var(--on-surface-variant);
+    }
+
+    .wardrobe-card-name {
+      flex: 1;
+      min-width: 0;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .wardrobe-card-badge {
+      flex-shrink: 0;
+      font-size: var(--label-size);
+      font-weight: 600;
+      padding: 2px var(--space-sm);
+      border-radius: var(--rounded-full);
+      background-color: var(--surface);
+      color: var(--on-surface);
+    }
+
+    .wardrobe-empty {
+      margin: 0;
+      padding: var(--space-md);
+      border-radius: var(--rounded-md);
+      border: 1px dashed var(--outline);
+      color: var(--on-surface-variant);
+      font-size: 0.875rem;
+    }
+
+    .wardrobe-empty[hidden],
+    .worn-item-settings[hidden] { display: none; }
+
+    .worn-item-settings {
+      display: grid;
+      gap: var(--space-md);
+    }
+
+    .worn-item-heading {
+      margin: 0;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--on-surface);
+    }
+
+    .worn-item-settings .size-picker { margin-top: 0; }
+
+    #undress-all-btn:disabled {
+      color: var(--on-surface-variant);
+      cursor: default;
+      opacity: 0.6;
+    }
+
+    /* Advanced (collapsed) card */
+    .advanced-tile > .advanced-summary {
+      display: grid;
+      gap: var(--space-xs);
+      cursor: pointer;
+      list-style: none;
+    }
+
+    .advanced-tile > .advanced-summary::-webkit-details-marker { display: none; }
+
+    .advanced-tile > .advanced-summary .tile-title::before {
+      content: "▸ ";
+      color: var(--on-surface-variant);
+    }
+
+    .advanced-tile[open] > .advanced-summary .tile-title::before { content: "▾ "; }
+
+    .advanced-tile[open] > .advanced-summary { margin-bottom: var(--space-md); }
+
+    .advanced-tile > .advanced-summary:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 4px;
+      border-radius: var(--rounded-md);
     }
 
     .slot-swatch {
@@ -1030,6 +1164,112 @@
       overflow: hidden;
       border-radius: var(--rounded-md);
       background: var(--surface-container);
+    }
+
+    .mannequin-options {
+      display: grid;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-md);
+    }
+
+    .option-row {
+      display: grid;
+      grid-template-columns: 5.5rem 1fr;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    .option-row .preset-row { margin-bottom: 0; }
+
+    .option-label {
+      color: var(--on-surface);
+      font-size: var(--label-size);
+      font-weight: 600;
+    }
+
+    .skin-tone-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs);
+    }
+
+    .skin-tone-swatch {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--rounded-full);
+      border: 2px solid var(--outline);
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .skin-tone-swatch.active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--primary);
+    }
+
+    .skin-tone-swatch:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 3px;
+    }
+
+    .mannequin-loading {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      padding: var(--space-xs) var(--space-md);
+      border-radius: var(--rounded-full);
+      background-color: var(--surface);
+      color: var(--on-surface);
+      font-size: var(--label-size);
+      font-weight: 600;
+      pointer-events: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mannequin-loading[hidden] { display: none; }
+
+    @media (max-width: 640px) {
+      .option-row { grid-template-columns: 1fr; gap: var(--space-xs); }
+    }
+
+    .size-picker {
+      display: grid;
+      gap: var(--space-xs);
+      margin-top: var(--space-md);
+    }
+
+    .size-picker-label,
+    .brand-chart-import label {
+      color: var(--on-surface);
+      font-size: var(--label-size);
+      font-weight: 600;
+    }
+
+    .size-chip-row { margin-bottom: 0; }
+
+    .size-picker .tile-subtitle,
+    .fit-map-panel .tile-subtitle,
+    .fit-map-panel .score-insight { margin: 0; }
+
+    .brand-chart-import {
+      display: grid;
+      gap: var(--space-xs);
+      padding-top: var(--space-sm);
+      border-top: 1px solid var(--outline);
+      justify-items: start;
+    }
+
+    .brand-chart-import input {
+      width: 100%;
+      min-width: 0;
+      color: var(--on-surface-variant);
+      font-size: var(--label-size);
+    }
+
+    .size-chip-row[hidden],
+    .brand-chart-import .link-more[hidden] {
+      display: none;
     }
 
     .garment-3d-viewer[hidden] {
@@ -1252,6 +1492,7 @@
       border-radius: var(--rounded-md);
       overflow: hidden;
       background: #080808;
+      touch-action: pan-y;
     }
 
     .webcam-viewport canvas {
@@ -1261,6 +1502,64 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
+    }
+
+    .webcam-look-strip {
+      position: absolute;
+      top: 50%;
+      right: 0;
+      left: 0;
+      z-index: 2;
+      height: 0;
+      pointer-events: none;
+    }
+
+    .webcam-look-current {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      display: inline-flex;
+      align-items: center;
+      min-height: 30px;
+      padding: 5px 12px;
+      border-radius: var(--rounded-full);
+      background: rgb(28 28 28 / 0.8);
+      color: #fff;
+      font-size: 0.8125rem;
+      transform: translate(-50%, -50%);
+    }
+
+    .webcam-look-current[hidden] { display: none; }
+
+    .webcam-look-next {
+      position: absolute;
+      top: 0;
+      right: 8px;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border: 0;
+      border-radius: var(--rounded-full);
+      background: transparent;
+      color: rgb(255 255 255 / 0.62);
+      font: inherit;
+      font-size: 1.15rem;
+      line-height: 1;
+      cursor: pointer;
+      pointer-events: auto;
+      transform: translateY(-50%);
+      transition: color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+    }
+
+    .webcam-look-next:hover,
+    .webcam-look-next:focus-visible {
+      background: rgb(0 0 0 / 0.35);
+      color: #fff;
+    }
+
+    .webcam-look-next:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 2px;
     }
 
     .webcam-viewfinder-bar {
@@ -1288,6 +1587,24 @@
       color: #fff;
       cursor: pointer;
       backdrop-filter: blur(12px);
+    }
+
+    .webcam-quality-control select {
+      min-height: 38px;
+      max-width: 150px;
+      padding: 0 12px;
+      border: 1px solid rgb(255 255 255 / 0.35);
+      border-radius: var(--rounded-full);
+      background: rgb(0 0 0 / 0.72);
+      color: #fff;
+      font: inherit;
+      font-size: var(--label-size);
+      cursor: pointer;
+    }
+
+    .webcam-quality-control option {
+      background: #171717;
+      color: #fff;
     }
 
     .cam-source-btn:hover { background: rgb(0 0 0 / 0.82); }
@@ -1517,6 +1834,13 @@
 
     .webcam-feedback:empty { display: none; }
 
+    .webcam-quality-status {
+      margin: var(--space-xs) 0 var(--space-md);
+      color: var(--on-surface-variant);
+      font-size: var(--label-size);
+      text-align: center;
+    }
+
     .snapshots-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
@@ -1559,6 +1883,8 @@
       }
 
       .webcam-viewfinder-bar { top: var(--space-sm); left: var(--space-sm); right: var(--space-sm); }
+      .webcam-look-next { right: 4px; }
+      .webcam-quality-control select { min-height: 36px; max-width: 132px; padding: 0 9px; }
       .filter-gallery { padding: 8px; }
       .webcam-controls-bar { min-height: 68px; }
       .snap-shutter { width: 66px; height: 66px; }
@@ -1863,6 +2189,7 @@
           "viewport"
           "fitmap"
           "settings";
+        grid-template-rows: none;
       }
       .ar-coach-grid { grid-template-columns: 1fr; }
     }
@@ -1879,7 +2206,7 @@
       body.show-home #home-nav-btn,
       body.show-home .fab-suggestion { display: none; }
       body:not(.show-home) #home-nav-btn { display: inline-flex; }
-      .outfit-summary-row { grid-template-columns: 1fr; }
+      .wearing-row { grid-template-columns: 1fr; }
       .wardrobe-grid { grid-template-columns: 1fr; }
       .garment-props-row { grid-template-columns: 1fr; }
       .comparison-grid { grid-template-columns: 1fr; }
