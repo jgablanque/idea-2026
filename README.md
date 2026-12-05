@@ -15,12 +15,33 @@ Pose Coach uses the device's front camera by default. Camera access needs browse
 
 This version is intended for one local user and does not include accounts or multi-user access control. Do not expose it to a public network without adding authentication and deployment hardening.
 
+## Garment sizing
+
+Sizes and the fit map come from one size chart in `frontend/sizing.js`: body measurements per size (S–XL), plus the room each cut adds. The fit map shows each garment at its chosen size; "Auto" uses the recommended size. Shoes are not sized yet.
+
+To use a brand's chart for the current session, import a JSON file in the 3D Room. Values are the body measurements (cm) each size is made for; `inseam` is optional for bottoms.
+
+```json
+{
+  "name": "Brand name",
+  "category": "bottom",
+  "sizes": {
+    "S": { "waist": 68, "hips": 90, "inseam": 78 },
+    "M": { "waist": 74, "hips": 96, "inseam": 80 },
+    "L": { "waist": 82, "hips": 104, "inseam": 81 },
+    "XL": { "waist": 90, "hips": 112, "inseam": 82 }
+  }
+}
+```
+
+For `"category": "top"`, each size needs `shoulders`, `chest`, and `waist`.
+
 ## AI 3D garment previews (optional)
 
 Set `TRIPO_API_KEY` in the backend environment before starting BeYou to enable hosted multiview generation. On Windows PowerShell:
 
 ```powershell
-$env:TRIPO_API_KEY = "your-key"
+$env:TRIPO_API_KEY = "ask jedrik"
 npm start
 ```
 

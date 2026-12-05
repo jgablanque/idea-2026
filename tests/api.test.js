@@ -104,6 +104,47 @@ test('settings persist in SQLite and invalid settings are rejected', async (t) =
   assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), defaultState);
 });
 
+test('chosen garment sizes persist and invalid sizes are rejected', async (t) => {
+  const baseUrl = await startTestServer(t);
+  const put = (state) => fetch(`${baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(state)
+  });
+
+  const withSizes = { ...defaultState, sizes: { top: 'L', bottom: 'auto', shoes: 'auto' } };
+  assert.equal((await put(withSizes)).status, 204);
+  assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), withSizes);
+
+  assert.equal((await put({ ...defaultState, sizes: { top: 'XXL', bottom: 'auto', shoes: 'auto' } })).status, 400);
+  assert.equal((await put({ ...defaultState, sizes: { top: 'M' } })).status, 400);
+});
+
+test('outfit slots can be empty and mannequin settings persist', async (t) => {
+  const baseUrl = await startTestServer(t);
+  const put = (state) => fetch(`${baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(state)
+  });
+
+  const undressed = {
+    ...defaultState,
+    outfit: { top: null, bottom: defaultState.outfit.bottom, shoes: null },
+    mannequin: { bodyType: 'neutral', skinTone: 5, hair: 'none' }
+  };
+  assert.equal((await put(undressed)).status, 204);
+  assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), undressed);
+
+  // Settings saved before these options existed (no `mannequin`, every slot filled) still load.
+  assert.equal((await put(defaultState)).status, 204);
+
+  assert.equal((await put({ ...defaultState, outfit: { top: null, bottom: null } })).status, 400);
+  assert.equal((await put({ ...defaultState, outfit: { ...defaultState.outfit, top: 'blazer' } })).status, 400);
+  assert.equal((await put({ ...undressed, mannequin: { bodyType: 'other', skinTone: 5, hair: 'none' } })).status, 400);
+  assert.equal((await put({ ...undressed, mannequin: { bodyType: 'male', skinTone: 8, hair: 'none' } })).status, 400);
+});
+
 test('suggestions are validated and persisted', async (t) => {
   const baseUrl = await startTestServer(t);
   const categories = [
