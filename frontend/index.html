@@ -538,6 +538,12 @@
           <div class="webcam-viewport">
             <canvas id="webcam-canvas" width="960" height="540" aria-label="Studio mirror preview"></canvas>
             <video id="webcam-video" playsinline muted style="display: none;"></video>
+            <div class="webcam-look-strip" id="webcam-look-strip" role="group" aria-label="Photo filters">
+              <span class="webcam-look-current" id="webcam-look-current" aria-live="polite" hidden>Clear</span>
+              <button type="button" class="webcam-look-next" id="webcam-look-next-btn" aria-label="Next photo filter" title="Next photo filter" onclick="advanceWebcamLook()">
+                <span aria-hidden="true">&gt;</span>
+              </button>
+            </div>
             <div class="filter-gallery" id="filter-gallery" role="group" aria-label="Camera filter previews" hidden>
               <div class="filter-preview-grid">
                 <button type="button" class="filter-card-btn" id="filter-btn-none" aria-pressed="true" onclick="clearAllWebcamFilters()">
@@ -560,6 +566,10 @@
                   <canvas id="filter-preview-vintage" class="filter-preview-canvas" width="320" height="180" aria-hidden="true"></canvas>
                   <span class="filter-preview-label">Vintage</span>
                 </button>
+                <button type="button" class="filter-card-btn" id="filter-btn-dog" aria-pressed="false" onclick="toggleWebcamFilter('dog')">
+                  <canvas id="filter-preview-dog" class="filter-preview-canvas" width="320" height="180" aria-hidden="true"></canvas>
+                  <span class="filter-preview-label">Dog</span>
+                </button>
               </div>
               <div id="distort-strength-control" class="distort-strength-control" hidden>
                 <select id="distort-strength-select" aria-label="Distortion strength" onchange="setDistortStrength(this.value)">
@@ -574,6 +584,13 @@
                 <span id="webcam-status-dot" class="cam-dot" aria-hidden="true"></span>
                 <span id="webcam-source-label">Studio mirror</span>
               </span>
+              <label class="webcam-quality-control">
+                <span class="sr-only">Photo resolution</span>
+                <select id="webcam-quality-select" aria-label="Photo resolution" onchange="setWebcamCaptureQuality(this.value)">
+                  <option value="hd" selected>HD</option>
+                  <option value="max">4K</option>
+                </select>
+              </label>
               <button type="button" id="toggle-live-cam-btn" class="cam-source-btn" onclick="toggleWebcamFeed()" aria-label="Use live webcam" title="Switch camera source">
                 <i data-lucide="video" aria-hidden="true"></i>
                 <span class="sr-only" id="toggle-live-cam-label">Use live webcam</span>
@@ -590,7 +607,7 @@
             <span id="snapshot-count" class="snapshot-count" aria-hidden="true" hidden>0</span>
           </button>
 
-          <button type="button" class="snap-shutter" aria-label="Take a photo" title="Take a photo" onclick="captureWebcamSnapshot()">
+          <button type="button" id="webcam-shutter-btn" class="snap-shutter" aria-label="Take a photo" title="Take a photo" onclick="captureWebcamSnapshot()">
             <span aria-hidden="true"></span>
           </button>
           <button type="button" id="filter-toggle-btn" class="filter-toggle-btn" aria-controls="filter-gallery" aria-expanded="false" aria-label="Show filters" title="Show filters" onclick="toggleFilterGallery()">

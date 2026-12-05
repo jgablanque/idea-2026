@@ -90,7 +90,8 @@
           hearts: false,
           distort: false,
           glow: false,
-          vintage: false
+          vintage: false,
+          dog: false
         },
         distortStrength: `playful`,
         arState: {
@@ -1016,9 +1017,50 @@
       let webcamStream = null;
       let usingLiveCam = false;
       let cameraRequestToken = 0;
+      let webcamCaptureQuality = `hd`;
+      let activeWebcamLook = `clear`;
+      let showWebcamLookLabel = false;
+      let webcamLookLabelTimer = null;
       let arCameraStream = null;
       let arCameraRequestToken = 0;
       let arCameraStarting = false;
+      const WEBCAM_LOOKS = {
+        clear: `brightness(1.04) contrast(1.06) saturate(1.08)`,
+        normal: `none`,
+        soft: `brightness(1.05) contrast(0.92) saturate(0.82)`,
+        warm: `sepia(0.14) saturate(1.12)`,
+        cool: `hue-rotate(10deg) saturate(0.96)`,
+        vivid: `contrast(1.12) saturate(1.28)`,
+        bw: `grayscale(1)`
+      };
+      const WEBCAM_LOOK_ORDER = Object.keys(WEBCAM_LOOKS);
+      const WEBCAM_LOOK_LABELS = {
+        clear: `Clear`,
+        normal: `Normal`,
+        soft: `Soft`,
+        warm: `Warm`,
+        cool: `Cool`,
+        vivid: `Vivid`,
+        bw: `B&W`
+      };
+      let faceLandmarker = null;
+      let faceLandmarkerPromise = null;
+      let dogFaceLandmarks = null;
+      let dogFaceSourceWidth = 0;
+      let dogFaceSourceHeight = 0;
+      let dogTongueVisible = false;
+      let dogDetectionFailed = false;
+      let lastDogDetectionTime = 0;
+      let lastDogVideoTime = -1;
+      const DOG_PREVIEW_LANDMARKS = [];
+      DOG_PREVIEW_LANDMARKS[10] = { x: 0.5, y: 0.18 };
+      DOG_PREVIEW_LANDMARKS[234] = { x: 0.31, y: 0.39 };
+      DOG_PREVIEW_LANDMARKS[454] = { x: 0.69, y: 0.39 };
+      DOG_PREVIEW_LANDMARKS[1] = { x: 0.5, y: 0.45 };
+      DOG_PREVIEW_LANDMARKS[13] = { x: 0.48, y: 0.56 };
+      DOG_PREVIEW_LANDMARKS[14] = { x: 0.52, y: 0.56 };
+      DOG_PREVIEW_LANDMARKS[61] = { x: 0.45, y: 0.55 };
+      DOG_PREVIEW_LANDMARKS[291] = { x: 0.55, y: 0.55 };
       const webcamParticles = [];
       for (let i = 0; i < 24; i++) {
         webcamParticles.push({
@@ -1037,6 +1079,8 @@
       sourceBufferCanvas.width = 480;
       sourceBufferCanvas.height = 270;
       const sourceBufferCtx = sourceBufferCanvas.getContext(`2d`, { willReadFrequently: true });
+      const dogAnalysisCanvas = document.createElement(`canvas`);
+      const dogAnalysisCtx = dogAnalysisCanvas.getContext(`2d`);
       const distortionCanvas = document.createElement(`canvas`);
       const distortionCtx = distortionCanvas.getContext(`2d`);
 
@@ -1071,6 +1115,310 @@
         ctx.drawImage(image, sx, sy, sw, sh, 0, 0, targetWidth, targetHeight);
       }
 
+      function renderWebcamEffects(ctx, w, h, sourceCtx, sourceCanvas, t, updateParticles) {
+        const bw = sourceCanvas.width;
+        const bh = sourceCanvas.height;
+        const pixelScale = Math.max(1, w / 960);
+        ctx.clearRect(0, 0, w, h);
+        ctx.save();
+        ctx.filter = WEBCAM_LOOKS[activeWebcamLook] || WEBCAM_LOOKS.clear;
+        if (appState.webcamFilters.distort) {
+          applyFaceDistortion(sourceCtx, ctx, bw, bh, w, h, t);
+        } else {
+          drawImageCover(ctx, sourceCanvas, bw, bh, w, h);
+        }
+        ctx.restore();
+
+        if (appState.webcamFilters.glow) {
+          ctx.save();
+          ctx.globalCompositeOperation = `screen`;
+          const glowGrad = ctx.createRadialGradient(w * 0.5, h * 0.38, 20 * pixelScale, w * 0.5, h * 0.42, w * 0.52);
+          glowGrad.addColorStop(0, `rgba(255, 232, 198, 0.38)`);
+          glowGrad.addColorStop(0.6, `rgba(255, 210, 165, 0.14)`);
+          glowGrad.addColorStop(1, `rgba(0, 0, 0, 0)`);
+          ctx.fillStyle = glowGrad;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+        }
+
+        if (appState.webcamFilters.vintage) {
+          ctx.save();
+          ctx.fillStyle = `rgba(212, 163, 89, 0.22)`;
+          ctx.fillRect(0, 0, w, h);
+          const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.22, w * 0.5, h * 0.5, w * 0.65);
+          vig.addColorStop(0, `rgba(0, 0, 0, 0)`);
+          vig.addColorStop(1, `rgba(24, 16, 8, 0.52)`);
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = `rgba(255, 245, 225, 0.08)`;
+          for (let g = 0; g < 90; g++) {
+            const gx = Math.random() * w;
+            const gy = Math.random() * h;
+            ctx.fillRect(gx, gy, 2 * pixelScale, 2 * pixelScale);
+          }
+          ctx.fillStyle = `rgba(255, 166, 68, 0.85)`;
+          ctx.font = `600 ${16 * pixelScale}px Inter, sans-serif`;
+          ctx.fillText(`03 DEC '26  35MM`, w - 165 * pixelScale, h - 22 * pixelScale);
+          ctx.restore();
+        }
+
+        if (appState.webcamFilters.hearts) {
+          ctx.save();
+          webcamParticles.forEach(function (p) {
+            if (updateParticles) {
+              p.y -= p.speed;
+              if (p.y < -0.1) {
+                p.y = 1.08;
+                p.x = 0.08 + Math.random() * 0.84;
+              }
+            }
+            const px = p.x * w + Math.sin(t + p.phase) * 18 * pixelScale;
+            drawHeart(ctx, px, p.y * h, p.size * pixelScale, `rgba(255, 55, 95, 0.72)`);
+          });
+          ctx.restore();
+        }
+
+        if (appState.webcamFilters.dog && dogFaceLandmarks) {
+          drawDogFaceOverlay(
+            ctx,
+            w,
+            h,
+            dogFaceLandmarks,
+            dogFaceSourceWidth,
+            dogFaceSourceHeight,
+            dogTongueVisible
+          );
+        }
+      }
+
+      function getWebcamCaptureDimensions() {
+        const canvas = document.getElementById(`webcam-canvas`);
+        const video = document.getElementById(`webcam-video`);
+        const maxWidth = webcamCaptureQuality === `max` ? 3840 : 1920;
+        const maxHeight = webcamCaptureQuality === `max` ? 2160 : 1080;
+        const isLiveFrame = Boolean(usingLiveCam && video && video.readyState >= 2 && video.videoWidth && video.videoHeight);
+        const sourceWidth = isLiveFrame ? video.videoWidth : canvas.width;
+        const sourceHeight = isLiveFrame ? video.videoHeight : canvas.height;
+        const targetRatio = canvas.width / canvas.height;
+
+        if (!isLiveFrame) {
+          const height = Math.min(maxHeight, Math.round(maxWidth / targetRatio));
+          return { width: Math.round(height * targetRatio), height: height, isLiveFrame: false };
+        }
+
+        const cropWidth = sourceWidth / sourceHeight > targetRatio ? sourceHeight * targetRatio : sourceWidth;
+        const cropHeight = sourceWidth / sourceHeight > targetRatio ? sourceHeight : sourceWidth / targetRatio;
+        const scale = Math.min(1, maxWidth / cropWidth, maxHeight / cropHeight);
+        return {
+          width: Math.max(1, Math.round(cropWidth * scale)),
+          height: Math.max(1, Math.round(cropHeight * scale)),
+          isLiveFrame: true
+        };
+      }
+
+      function setWebcamError(message) {
+        const feedback = document.getElementById(`webcam-feedback`);
+        if (!feedback) return;
+        feedback.textContent = message;
+        feedback.className = `form-feedback error webcam-feedback`;
+      }
+
+      function clearWebcamFeedback() {
+        const feedback = document.getElementById(`webcam-feedback`);
+        if (!feedback) return;
+        feedback.textContent = ``;
+        feedback.className = `form-feedback webcam-feedback`;
+      }
+
+      function loadDogFaceLandmarker() {
+        if (faceLandmarker) return Promise.resolve(faceLandmarker);
+        if (faceLandmarkerPromise) return faceLandmarkerPromise;
+
+        const visionVersion = `1.3.0`;
+        const visionBaseUrl = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${visionVersion}`;
+        const modelUrl = `https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`;
+        faceLandmarkerPromise = import(`${visionBaseUrl}/vision_bundle.mjs`).then(async function (visionTasks) {
+          const vision = await visionTasks.FilesetResolver.forVisionTasks(`${visionBaseUrl}/wasm`);
+          const options = {
+            baseOptions: { modelAssetPath: modelUrl, delegate: `GPU` },
+            runningMode: `VIDEO`,
+            numFaces: 1
+          };
+          try {
+            return await visionTasks.FaceLandmarker.createFromOptions(vision, options);
+          } catch (gpuError) {
+            console.warn(`GPU face tracking is unavailable; trying CPU inference.`, gpuError);
+            options.baseOptions.delegate = `CPU`;
+            return visionTasks.FaceLandmarker.createFromOptions(vision, options);
+          }
+        }).then(function (landmarker) {
+          faceLandmarker = landmarker;
+          dogDetectionFailed = false;
+          return landmarker;
+        }).catch(function (error) {
+          faceLandmarkerPromise = null;
+          throw error;
+        });
+        return faceLandmarkerPromise;
+      }
+
+      function requestDogFaceLandmarker() {
+        if (!appState.webcamFilters.dog || !usingLiveCam) return;
+        dogDetectionFailed = false;
+        loadDogFaceLandmarker().catch(function (error) {
+          if (!appState.webcamFilters.dog) return;
+          dogDetectionFailed = true;
+          setWebcamError(`Dog effect could not load. Check your internet connection and try again.`);
+          console.error(`The Dog effect face tracker failed to load.`, error);
+        });
+      }
+
+      function measureLandmarkDistance(first, second) {
+        return Math.hypot(first.x - second.x, first.y - second.y);
+      }
+
+      function updateDogFaceLandmarks(video, timestamp) {
+        if (!appState.webcamFilters.dog || !usingLiveCam || !faceLandmarker || dogDetectionFailed) {
+          if (!appState.webcamFilters.dog || !usingLiveCam) {
+            dogFaceLandmarks = null;
+            dogTongueVisible = false;
+          }
+          return;
+        }
+        if (video.readyState < 2 || !video.videoWidth || !video.videoHeight ||
+          timestamp - lastDogDetectionTime < 100 || video.currentTime === lastDogVideoTime) return;
+
+        lastDogDetectionTime = timestamp;
+        lastDogVideoTime = video.currentTime;
+        try {
+          const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+          const analysisWidth = Math.max(1, Math.round(video.videoWidth * scale));
+          const analysisHeight = Math.max(1, Math.round(video.videoHeight * scale));
+          if (dogAnalysisCanvas.width !== analysisWidth || dogAnalysisCanvas.height !== analysisHeight) {
+            dogAnalysisCanvas.width = analysisWidth;
+            dogAnalysisCanvas.height = analysisHeight;
+          }
+          dogAnalysisCtx.drawImage(video, 0, 0, analysisWidth, analysisHeight);
+          const result = faceLandmarker.detectForVideo(dogAnalysisCanvas, timestamp);
+          dogFaceLandmarks = result.faceLandmarks && result.faceLandmarks[0] || null;
+          if (!dogFaceLandmarks) {
+            dogTongueVisible = false;
+            return;
+          }
+          dogFaceSourceWidth = video.videoWidth;
+          dogFaceSourceHeight = video.videoHeight;
+          if (!dogFaceLandmarks[13] || !dogFaceLandmarks[14] || !dogFaceLandmarks[61] || !dogFaceLandmarks[291]) {
+            dogTongueVisible = false;
+            return;
+          }
+          const mouthWidth = measureLandmarkDistance(dogFaceLandmarks[61], dogFaceLandmarks[291]);
+          const mouthGap = measureLandmarkDistance(dogFaceLandmarks[13], dogFaceLandmarks[14]);
+          const openRatio = mouthGap / Math.max(mouthWidth, 0.001);
+          // Hysteresis prevents the tongue from flickering near the mouth-open threshold.
+          dogTongueVisible = dogTongueVisible ? openRatio > 0.1 : openRatio > 0.16;
+        } catch (error) {
+          dogFaceLandmarks = null;
+          dogTongueVisible = false;
+          dogDetectionFailed = true;
+          setWebcamError(`Dog face tracking stopped. Try turning the Dog effect off and on again.`);
+          console.error(`The Dog effect could not track the camera frame.`, error);
+        }
+      }
+
+      function mapDogLandmark(point, width, height, sourceWidth, sourceHeight) {
+        const scale = Math.max(width / sourceWidth, height / sourceHeight);
+        const offsetX = (width - sourceWidth * scale) / 2;
+        const offsetY = (height - sourceHeight * scale) / 2;
+        return {
+          x: (1 - point.x) * sourceWidth * scale + offsetX,
+          y: point.y * sourceHeight * scale + offsetY
+        };
+      }
+
+      function drawDogFaceOverlay(ctx, width, height, landmarks, sourceWidth, sourceHeight, tongueVisible) {
+        if (!landmarks || !landmarks[10] || !landmarks[234] || !landmarks[454] || !landmarks[1]) return;
+        const forehead = mapDogLandmark(landmarks[10], width, height, sourceWidth, sourceHeight);
+        const leftFace = mapDogLandmark(landmarks[234], width, height, sourceWidth, sourceHeight);
+        const rightFace = mapDogLandmark(landmarks[454], width, height, sourceWidth, sourceHeight);
+        const nose = mapDogLandmark(landmarks[1], width, height, sourceWidth, sourceHeight);
+        const faceWidth = measureLandmarkDistance(leftFace, rightFace);
+        if (faceWidth < 12) return;
+
+        const centerX = (leftFace.x + rightFace.x) / 2;
+        const faceAngle = Math.atan2(rightFace.y - leftFace.y, rightFace.x - leftFace.x);
+        ctx.save();
+        ctx.translate(centerX, forehead.y + faceWidth * 0.1);
+        ctx.rotate(faceAngle);
+        [-1, 1].forEach(function (side) {
+          ctx.save();
+          ctx.translate(side * faceWidth * 0.43, 0);
+          ctx.rotate(side * 0.34);
+          const ear = ctx.createLinearGradient(0, -faceWidth * 0.55, 0, faceWidth * 0.22);
+          ear.addColorStop(0, `#a87542`);
+          ear.addColorStop(1, `#5c3821`);
+          ctx.fillStyle = ear;
+          ctx.beginPath();
+          ctx.ellipse(0, -faceWidth * 0.18, faceWidth * 0.2, faceWidth * 0.39, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(222, 155, 151, 0.88)`;
+          ctx.beginPath();
+          ctx.ellipse(-side * faceWidth * 0.015, -faceWidth * 0.2, faceWidth * 0.105, faceWidth * 0.24, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+        ctx.restore();
+
+        const muzzle = ctx.createRadialGradient(nose.x, nose.y - faceWidth * 0.035, 1, nose.x, nose.y, faceWidth * 0.18);
+        muzzle.addColorStop(0, `#a87558`);
+        muzzle.addColorStop(1, `#69412f`);
+        ctx.fillStyle = muzzle;
+        ctx.beginPath();
+        ctx.ellipse(nose.x, nose.y + faceWidth * 0.025, faceWidth * 0.17, faceWidth * 0.12, faceAngle, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `#39251f`;
+        ctx.beginPath();
+        ctx.moveTo(nose.x - faceWidth * 0.1, nose.y - faceWidth * 0.04);
+        ctx.quadraticCurveTo(nose.x, nose.y - faceWidth * 0.12, nose.x + faceWidth * 0.1, nose.y - faceWidth * 0.04);
+        ctx.quadraticCurveTo(nose.x + faceWidth * 0.09, nose.y + faceWidth * 0.08, nose.x, nose.y + faceWidth * 0.08);
+        ctx.quadraticCurveTo(nose.x - faceWidth * 0.09, nose.y + faceWidth * 0.08, nose.x - faceWidth * 0.1, nose.y - faceWidth * 0.04);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 255, 255, 0.38)`;
+        ctx.beginPath();
+        ctx.ellipse(nose.x - faceWidth * 0.035, nose.y - faceWidth * 0.04, faceWidth * 0.025, faceWidth * 0.014, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (tongueVisible && landmarks[13] && landmarks[14] && landmarks[61] && landmarks[291]) {
+          const upperLip = mapDogLandmark(landmarks[13], width, height, sourceWidth, sourceHeight);
+          const lowerLip = mapDogLandmark(landmarks[14], width, height, sourceWidth, sourceHeight);
+          const mouthLeft = mapDogLandmark(landmarks[61], width, height, sourceWidth, sourceHeight);
+          const mouthRight = mapDogLandmark(landmarks[291], width, height, sourceWidth, sourceHeight);
+          const mouthCenterX = (mouthLeft.x + mouthRight.x) / 2;
+          const tongueWidth = Math.max(faceWidth * 0.12, measureLandmarkDistance(mouthLeft, mouthRight) * 0.4);
+          const tongueHeight = faceWidth * 0.23;
+          const tongueTop = Math.max(upperLip.y, lowerLip.y);
+          ctx.fillStyle = `#e46f83`;
+          ctx.strokeStyle = `#a94058`;
+          ctx.lineWidth = Math.max(1, faceWidth * 0.012);
+          ctx.beginPath();
+          ctx.moveTo(mouthCenterX - tongueWidth / 2, tongueTop);
+          ctx.quadraticCurveTo(mouthCenterX, tongueTop + tongueHeight * 0.12, mouthCenterX, tongueTop + tongueHeight);
+          ctx.quadraticCurveTo(mouthCenterX + tongueWidth * 0.52, tongueTop + tongueHeight * 0.86, mouthCenterX + tongueWidth / 2, tongueTop + tongueHeight * 0.28);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(mouthCenterX, tongueTop + tongueHeight * 0.3);
+          ctx.lineTo(mouthCenterX, tongueTop + tongueHeight * 0.78);
+          ctx.stroke();
+        }
+      }
+
+      function getWebcamVideoConstraints() {
+        const width = webcamCaptureQuality === `max` ? 3840 : 1920;
+        const height = webcamCaptureQuality === `max` ? 2160 : 1080;
+        return { width: { ideal: width, max: width }, height: { ideal: height, max: height } };
+      }
+
       function startWebcamLoop() {
         if (webcamAnimId || document.hidden || appState.activeTab !== `webcam`) return;
         const canvas = document.getElementById(`webcam-canvas`);
@@ -1086,7 +1434,6 @@
           t += 0.03;
           const w = canvas.width;
           const h = canvas.height;
-          const pixelScale = canvas.width / Math.max(1, canvas.clientWidth);
           const video = document.getElementById(`webcam-video`);
 
           // 1. Draw base source onto offscreen sourceBufferCanvas
@@ -1102,70 +1449,11 @@
             drawVirtualStudioModel(sourceBufferCtx, bw, bh, t);
           }
 
+          updateDogFaceLandmarks(video, performance.now());
           renderFilterPreviews(t);
 
-          // 2. Apply Face Distort or copy clean buffer
-          ctx.clearRect(0, 0, w, h);
-          if (appState.webcamFilters.distort) {
-            applyFaceDistortion(sourceBufferCtx, ctx, bw, bh, w, h, t);
-          } else {
-            drawImageCover(ctx, sourceBufferCanvas, bw, bh, w, h);
-          }
-
-          // 3. Apply Studio Lighting Glow
-          if (appState.webcamFilters.glow) {
-            ctx.save();
-            ctx.globalCompositeOperation = `screen`;
-            const glowGrad = ctx.createRadialGradient(w * 0.5, h * 0.38, 20 * pixelScale, w * 0.5, h * 0.42, w * 0.52);
-            glowGrad.addColorStop(0, `rgba(255, 232, 198, 0.38)`);
-            glowGrad.addColorStop(0.6, `rgba(255, 210, 165, 0.14)`);
-            glowGrad.addColorStop(1, `rgba(0, 0, 0, 0)`);
-            ctx.fillStyle = glowGrad;
-            ctx.fillRect(0, 0, w, h);
-            ctx.restore();
-          }
-
-          // 4. Apply Vintage Filter
-          if (appState.webcamFilters.vintage) {
-            ctx.save();
-            ctx.fillStyle = `rgba(212, 163, 89, 0.22)`;
-            ctx.fillRect(0, 0, w, h);
-            const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.22, w * 0.5, h * 0.5, w * 0.65);
-            vig.addColorStop(0, `rgba(0, 0, 0, 0)`);
-            vig.addColorStop(1, `rgba(24, 16, 8, 0.52)`);
-            ctx.fillStyle = vig;
-            ctx.fillRect(0, 0, w, h);
-
-            // Film grain speckles
-            ctx.fillStyle = `rgba(255, 245, 225, 0.08)`;
-            for (let g = 0; g < 90; g++) {
-              const gx = Math.random() * w;
-              const gy = Math.random() * h;
-              ctx.fillRect(gx, gy, 2 * pixelScale, 2 * pixelScale);
-            }
-
-            // 35mm date stamp
-            ctx.fillStyle = `rgba(255, 166, 68, 0.85)`;
-            ctx.font = `600 ${16 * pixelScale}px Inter, sans-serif`;
-            ctx.fillText(`03 DEC '26  35MM`, w - 165 * pixelScale, h - 22 * pixelScale);
-            ctx.restore();
-          }
-
-          // 5. Apply Floating Hearts
-          if (appState.webcamFilters.hearts) {
-            ctx.save();
-            webcamParticles.forEach(function (p) {
-              p.y -= p.speed;
-              if (p.y < -0.1) {
-                p.y = 1.08;
-                p.x = 0.08 + Math.random() * 0.84;
-              }
-              const px = p.x * w + Math.sin(t + p.phase) * 18 * pixelScale;
-              const py = p.y * h;
-              drawHeart(ctx, px, py, p.size * pixelScale, `rgba(255, 55, 95, 0.72)`);
-            });
-            ctx.restore();
-          }
+          // 2. Apply the selected look and any existing camera effects.
+          renderWebcamEffects(ctx, w, h, sourceBufferCtx, sourceBufferCanvas, t, true);
 
           const filterTogglePreview = document.getElementById(`filter-toggle-preview`);
           if (filterTogglePreview) {
@@ -1317,7 +1605,7 @@
         const gallery = document.getElementById(`filter-gallery`);
         if (!gallery || gallery.hidden) return;
 
-        [`none`, `hearts`, `distort`, `glow`, `vintage`].forEach(function (filter) {
+        [`none`, `hearts`, `distort`, `glow`, `vintage`, `dog`].forEach(function (filter) {
           const preview = document.getElementById(`filter-preview-${filter}`);
           const ctx = preview && preview.getContext(`2d`);
           if (!preview || !ctx) return;
@@ -1358,6 +1646,8 @@
             vignette.addColorStop(1, `rgba(24, 16, 8, 0.5)`);
             ctx.fillStyle = vignette;
             ctx.fillRect(0, 0, w, h);
+          } else if (filter === `dog`) {
+            drawDogFaceOverlay(ctx, w, h, DOG_PREVIEW_LANDMARKS, sourceBufferCanvas.width, sourceBufferCanvas.height, false);
           }
           ctx.restore();
         });
@@ -1909,7 +2199,7 @@
       }
 
       function refreshWebcamUi() {
-        const keys = [`hearts`, `distort`, `glow`, `vintage`];
+        const keys = [`hearts`, `distort`, `glow`, `vintage`, `dog`];
         let activeFilter = null;
         let changed = false;
 
@@ -1941,6 +2231,79 @@
         }
         if (changed) schedulePersist();
       }
+
+      function refreshWebcamLookControl() {
+        const label = document.getElementById(`webcam-look-current`);
+        if (label) {
+          label.textContent = WEBCAM_LOOK_LABELS[activeWebcamLook];
+          label.hidden = !showWebcamLookLabel;
+        }
+      }
+
+      window.setWebcamLook = function setWebcamLook(look) {
+        if (!Object.prototype.hasOwnProperty.call(WEBCAM_LOOKS, look)) return;
+        activeWebcamLook = look;
+        showWebcamLookLabel = true;
+        refreshWebcamLookControl();
+        if (webcamLookLabelTimer !== null) window.clearTimeout(webcamLookLabelTimer);
+        webcamLookLabelTimer = window.setTimeout(function () {
+          webcamLookLabelTimer = null;
+          showWebcamLookLabel = false;
+          refreshWebcamLookControl();
+        }, 1000);
+      };
+
+      window.advanceWebcamLook = function advanceWebcamLook() {
+        const index = WEBCAM_LOOK_ORDER.indexOf(activeWebcamLook);
+        window.setWebcamLook(WEBCAM_LOOK_ORDER[(index + 1) % WEBCAM_LOOK_ORDER.length]);
+      };
+
+      function bindWebcamLookSwipe() {
+        const viewport = document.querySelector(`#panel-webcam .webcam-viewport`);
+        if (!viewport) return;
+        let startPoint = null;
+        viewport.addEventListener(`pointerdown`, function (event) {
+          if (event.pointerType !== `touch` || event.target.closest(`button, select, .filter-gallery`)) return;
+          startPoint = { x: event.clientX, y: event.clientY };
+        });
+        viewport.addEventListener(`pointerup`, function (event) {
+          if (event.pointerType !== `touch` || !startPoint) return;
+          const dx = event.clientX - startPoint.x;
+          const dy = event.clientY - startPoint.y;
+          startPoint = null;
+          if (dx < -44 && Math.abs(dx) > Math.abs(dy) * 1.4) window.advanceWebcamLook();
+        });
+        viewport.addEventListener(`pointercancel`, function () {
+          startPoint = null;
+        });
+      }
+
+      window.setWebcamCaptureQuality = function setWebcamCaptureQuality(quality) {
+        if (quality !== `hd` && quality !== `max`) return;
+        webcamCaptureQuality = quality;
+        if (!usingLiveCam || !webcamStream) return;
+
+        const track = webcamStream.getVideoTracks()[0];
+        if (!track || typeof track.applyConstraints !== `function`) {
+          const feedback = document.getElementById(`webcam-feedback`);
+          if (feedback) {
+            feedback.textContent = `This camera cannot change resolution while running.`;
+            feedback.className = `form-feedback error webcam-feedback`;
+          }
+          return;
+        }
+
+        Promise.resolve().then(function () {
+          return track.applyConstraints(getWebcamVideoConstraints());
+        }).catch(function (error) {
+          const feedback = document.getElementById(`webcam-feedback`);
+          if (feedback) {
+            feedback.textContent = `Unable to change camera resolution; using the available setting.`;
+            feedback.className = `form-feedback error webcam-feedback`;
+          }
+          console.warn(`The camera could not switch to the selected resolution.`, error);
+        });
+      };
 
       function setFilterGalleryOpen(open) {
         const gallery = document.getElementById(`filter-gallery`);
@@ -2011,7 +2374,7 @@
           window.dispatchEvent(new Event(`resize`));
         });
 
-        if (leavingWebcam) stopLiveCamera(`Camera stopped after leaving Webcam Studio.`);
+        if (leavingWebcam) stopLiveCamera();
         if (leavingArCoach) {
           if (arCameraStream || arCameraStarting) stopArCamera(`Camera stopped after leaving Pose Coach.`);
           else arCameraRequestToken++;
@@ -2812,9 +3175,17 @@
       window.toggleWebcamFilter = function toggleWebcamFilter(key) {
         if (!Object.prototype.hasOwnProperty.call(appState.webcamFilters, key)) return;
         const wasActive = Boolean(appState.webcamFilters[key]);
-        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false };
+        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false, dog: false };
         if (!wasActive) appState.webcamFilters[key] = true;
+        dogFaceLandmarks = null;
+        dogTongueVisible = false;
+        lastDogVideoTime = -1;
+        clearWebcamFeedback();
         refreshWebcamUi();
+        if (appState.webcamFilters.dog) {
+          if (usingLiveCam) requestDogFaceLandmarker();
+          else setWebcamError(`Start the live camera to use Dog.`);
+        }
         schedulePersist();
       };
 
@@ -2824,7 +3195,10 @@
       };
 
       window.clearAllWebcamFilters = function clearAllWebcamFilters() {
-        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false };
+        appState.webcamFilters = { hearts: false, distort: false, glow: false, vintage: false, dog: false };
+        dogFaceLandmarks = null;
+        dogTongueVisible = false;
+        clearWebcamFeedback();
         refreshWebcamUi();
         schedulePersist();
       };
@@ -2842,24 +3216,23 @@
         if (dot) dot.classList.toggle(`live`, isLive);
       }
 
-      function stopLiveCamera(message) {
+      function stopLiveCamera() {
         cameraRequestToken++;
         if (webcamStream) {
           webcamStream.getTracks().forEach(function (track) { track.stop(); });
           webcamStream = null;
         }
         usingLiveCam = false;
+        dogFaceLandmarks = null;
+        dogTongueVisible = false;
+        lastDogVideoTime = -1;
         const video = document.getElementById(`webcam-video`);
         if (video) {
           video.pause();
           video.srcObject = null;
         }
         refreshWebcamSourceUi(false);
-        const feedback = document.getElementById(`webcam-feedback`);
-        if (message && feedback) {
-          feedback.textContent = message;
-          feedback.className = `form-feedback webcam-feedback`;
-        }
+        clearWebcamFeedback();
       }
 
       function setArCameraStatus(message, isError) {
@@ -2966,25 +3339,25 @@
       };
 
       window.toggleWebcamFeed = async function toggleWebcamFeed() {
-        const msg = document.getElementById(`webcam-feedback`);
         const video = document.getElementById(`webcam-video`);
 
         if (usingLiveCam) {
-          stopLiveCamera(`Switched to Studio mirror.`);
+          stopLiveCamera();
           return;
         }
 
+        clearWebcamFeedback();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          if (msg) {
-            msg.textContent = `Live camera is unavailable here. Studio mirror remains active.`;
-            msg.className = `form-feedback error webcam-feedback`;
-          }
+          setWebcamError(`Live camera is unavailable here. Studio mirror remains active.`);
           return;
         }
 
         const requestToken = ++cameraRequestToken;
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: getWebcamVideoConstraints(),
+            audio: false
+          });
           if (requestToken !== cameraRequestToken || document.hidden || appState.activeTab !== `webcam`) {
             stream.getTracks().forEach(function (track) { track.stop(); });
             return;
@@ -2996,14 +3369,11 @@
           }
           usingLiveCam = true;
           refreshWebcamSourceUi(true);
-          if (msg) { msg.textContent = `Live webcam connected.`; msg.className = `form-feedback success webcam-feedback`; }
+          if (appState.webcamFilters.dog) requestDogFaceLandmarker();
         } catch (err) {
           if (requestToken !== cameraRequestToken) return;
           stopLiveCamera();
-          if (msg) {
-            msg.textContent = `Camera permission was declined or blocked. Studio mirror remains active.`;
-            msg.className = `form-feedback error webcam-feedback`;
-          }
+          setWebcamError(`Camera permission was declined or blocked. Studio mirror remains active.`);
         }
       };
 
@@ -3051,43 +3421,95 @@
         );
       }
 
-      window.captureWebcamSnapshot = function captureWebcamSnapshot() {
+      const snapshotObjectUrls = [];
+
+      window.captureWebcamSnapshot = async function captureWebcamSnapshot() {
         const canvas = document.getElementById(`webcam-canvas`);
         const grid = document.getElementById(`snapshots-grid`);
         const emptyMsg = document.getElementById(`snapshots-empty`);
         if (!canvas || !grid) return;
-        if (emptyMsg) emptyMsg.remove();
+        const button = document.getElementById(`webcam-shutter-btn`);
+        const feedback = document.getElementById(`webcam-feedback`);
+        if (button) button.disabled = true;
+        if (feedback) {
+          feedback.textContent = ``;
+          feedback.className = `form-feedback webcam-feedback`;
+        }
 
-        const dataUrl = canvas.toDataURL(`image/png`);
-        const timeStr = new Date().toLocaleTimeString(`en-GB`, { hour: `2-digit`, minute: `2-digit`, second: `2-digit` });
-        const activeFilter = Object.keys(appState.webcamFilters).find(function (key) {
-          return appState.webcamFilters[key];
-        });
-        const filterLabels = { hearts: `Hearts`, distort: `Distort`, glow: `Glow`, vintage: `Vintage` };
-        const filterLabel = activeFilter ? filterLabels[activeFilter] : `No filter`;
+        try {
+          const dimensions = getWebcamCaptureDimensions();
+          const output = document.createElement(`canvas`);
+          output.width = dimensions.width;
+          output.height = dimensions.height;
+          const outputCtx = output.getContext(`2d`);
+          if (!outputCtx) throw new Error(`The photo canvas could not be created.`);
 
-        const card = document.createElement(`div`);
-        card.className = `snapshot-card`;
-        card.innerHTML = `
-          <img src="${dataUrl}" alt="Captured studio snapshot at ${timeStr}">
-          <div class="snapshot-meta">
-            <span>${timeStr} · ${filterLabel}</span>
-            <button type="button" class="link-more" onclick="downloadSnapshot('${dataUrl}', 'studio-snapshot-${timeStr.replace(/:/g, ``)}.png')">Download</button>
-          </div>
-        `;
-        grid.prepend(card);
-        refreshSnapshotControls();
+          if (dimensions.isLiveFrame) {
+            const video = document.getElementById(`webcam-video`);
+            const source = document.createElement(`canvas`);
+            source.width = dimensions.width;
+            source.height = dimensions.height;
+            const sourceCtx = source.getContext(`2d`);
+            if (!sourceCtx) throw new Error(`The camera frame could not be prepared.`);
+            sourceCtx.save();
+            sourceCtx.translate(source.width, 0);
+            sourceCtx.scale(-1, 1);
+            drawImageCover(sourceCtx, video, video.videoWidth, video.videoHeight, source.width, source.height);
+            sourceCtx.restore();
+            renderWebcamEffects(outputCtx, output.width, output.height, sourceCtx, source, Date.now() / 1000, false);
+          } else {
+            drawImageCover(outputCtx, canvas, canvas.width, canvas.height, output.width, output.height);
+          }
+
+          const blob = await new Promise(function (resolve) {
+            output.toBlob(resolve, `image/jpeg`, 0.95);
+          });
+          if (!blob) throw new Error(`The browser could not encode this photo as a JPEG.`);
+
+          const photoUrl = URL.createObjectURL(blob);
+          snapshotObjectUrls.push(photoUrl);
+          const filenameTimestamp = new Date().toISOString().replace(/[:.]/g, `-`);
+          const card = document.createElement(`div`);
+          card.className = `snapshot-card`;
+          const image = document.createElement(`img`);
+          image.src = photoUrl;
+          image.alt = `Captured studio photo`;
+          const meta = document.createElement(`div`);
+          meta.className = `snapshot-meta`;
+          const download = document.createElement(`button`);
+          download.type = `button`;
+          download.className = `link-more`;
+          download.textContent = `Download JPEG`;
+          download.addEventListener(`click`, function () {
+            downloadSnapshot(photoUrl, `studio-photo-${filenameTimestamp}.jpg`);
+          });
+          meta.append(download);
+          card.append(image, meta);
+          if (emptyMsg) emptyMsg.remove();
+          grid.prepend(card);
+          refreshSnapshotControls();
+        } catch (error) {
+          console.error(`The studio photo could not be saved.`, error);
+          if (feedback) {
+            feedback.textContent = error && error.message ? error.message : `The photo could not be saved.`;
+            feedback.className = `form-feedback error webcam-feedback`;
+          }
+        } finally {
+          if (button) button.disabled = false;
+        }
       };
 
-      window.downloadSnapshot = function downloadSnapshot(dataUrl, filename) {
+      window.downloadSnapshot = function downloadSnapshot(photoUrl, filename) {
         const a = document.createElement(`a`);
-        a.href = dataUrl;
+        a.href = photoUrl;
         a.download = filename;
         a.click();
       };
 
       window.clearSnapshots = function clearSnapshots() {
         const grid = document.getElementById(`snapshots-grid`);
+        snapshotObjectUrls.forEach(function (url) { URL.revokeObjectURL(url); });
+        snapshotObjectUrls.length = 0;
         if (grid) {
           grid.innerHTML = `<p class="tile-subtitle" id="snapshots-empty">No photos yet.</p>`;
         }
@@ -3313,11 +3735,12 @@
         syncMobileFittingSettingsMode();
         syncMobilePoseSettingsMode();
         setupMobileSuggestionButton();
+        bindWebcamLookSwipe();
         document.addEventListener(`visibilitychange`, function () {
           if (document.hidden) {
             stop3DLoop();
             stopWebcamLoop();
-            if (usingLiveCam || webcamStream) stopLiveCamera(`Camera stopped while the app was in the background.`);
+            if (usingLiveCam || webcamStream) stopLiveCamera();
             else cameraRequestToken++;
             if (arCameraStream || arCameraStarting) stopArCamera(`Camera stopped while the app was in the background.`);
             else arCameraRequestToken++;
@@ -3338,6 +3761,7 @@
         init3DViewport();
         refreshAllViews();
         refreshWebcamUi();
+        refreshWebcamLookControl();
         refreshWebcamSourceUi(false);
         refreshSnapshotControls();
         syncArInputs();

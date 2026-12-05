@@ -50,7 +50,7 @@ const defaultState = {
   sizeSystem: 'uk',
   fitMapEnabled: false,
   wireframeEnabled: false,
-  webcamFilters: { hearts: false, distort: false, glow: false, vintage: false },
+  webcamFilters: { hearts: false, distort: false, glow: false, vintage: false, dog: false },
   distortStrength: 'playful',
   arState: { presetId: 'wide-leg', tiltAngle: -15, distance: 2.1, stanceOffset: 0 }
 };
@@ -102,6 +102,29 @@ test('settings persist in SQLite and invalid settings are rejected', async (t) =
   });
   assert.equal(invalidResponse.status, 400);
   assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), defaultState);
+});
+
+test('Dog webcam filter settings persist and require boolean values', async (t) => {
+  const baseUrl = await startTestServer(t);
+  const put = (state) => fetch(`${baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(state)
+  });
+  const dogEnabled = {
+    ...defaultState,
+    webcamFilters: { ...defaultState.webcamFilters, dog: true }
+  };
+
+  assert.equal((await put(dogEnabled)).status, 204);
+  assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), dogEnabled);
+
+  const invalidDogSetting = {
+    ...dogEnabled,
+    webcamFilters: { ...dogEnabled.webcamFilters, dog: 'true' }
+  };
+  assert.equal((await put(invalidDogSetting)).status, 400);
+  assert.deepEqual(await (await fetch(`${baseUrl}/api/state`)).json(), dogEnabled);
 });
 
 test('chosen garment sizes persist and invalid sizes are rejected', async (t) => {

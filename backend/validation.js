@@ -114,7 +114,7 @@ function validateAppState(state) {
     }
   }
 
-  const filterKeys = ['hearts', 'distort', 'glow', 'vintage'];
+  const filterKeys = ['hearts', 'distort', 'glow', 'vintage', 'dog'];
   if (!hasExactKeys(state.webcamFilters, filterKeys) ||
       filterKeys.some((key) => typeof state.webcamFilters[key] !== 'boolean')) {
     return 'Webcam filter settings are invalid.';
